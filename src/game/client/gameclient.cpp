@@ -184,6 +184,7 @@ void CGameClient::OnConsoleInit()
 					      &m_AClientMusicShare, // AClient
 					      &m_PlayerProfiles, // TClient
 					      &m_FastPractice, // TClient
+					      &m_SnapTap, // AClient (BestClient port)
 					      &m_InfoMessages,
 					      &m_Chat,
 					      &m_Broadcast,

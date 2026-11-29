@@ -2965,6 +2965,8 @@ if(CLIENT)
     components/tclient/motion_blur_vulkan_state.inl
     components/tclient/fast_practice.cpp
     components/tclient/fast_practice.h
+    components/tclient/snap_tap.cpp
+    components/tclient/snap_tap.h
     components/tclient/scripting.cpp
     components/tclient/scripting.h
     components/tclient/scripting/impl.cpp

@@ -81,6 +81,7 @@
 #include "components/tclient/pet.h"
 #include "components/tclient/player_indicator.h"
 #include "components/tclient/player_profiles.h"
+#include "components/tclient/snap_tap.h"
 #include "components/tclient/rainbow.h"
 #include "components/tclient/race_stats.h"
 #include "components/tclient/aclient_hud.h"
@@ -262,6 +263,7 @@ public:
 	CMusicPlayer m_MusicPlayer;
 	CPlayerProfiles m_PlayerProfiles;
 	CFastPractice m_FastPractice;
+	CSnapTap m_SnapTap;
 	CBindChat m_BindChat;
 	CBindWheel m_BindWheel;
 	CBgDraw m_BgDraw;

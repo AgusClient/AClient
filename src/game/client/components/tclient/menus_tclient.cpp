@@ -7083,6 +7083,31 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
 
+	// ***** Snap Tap (BestClient) ***** //
+	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
+	s_SectionBoxesAc.push_back(Column);
+	Column.HSplitTop(HeadlineHeight, &Label, &Column);
+	Ui()->DoLabel(&Label, TCLocalize("Snap Tap"), HeadlineFontSize, TEXTALIGN_ML);
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+
+	DoCheckboxWithHelp(&g_Config.m_BcSnapTap, TCLocalize("Activar Snap Tap (A/D)"), TCLocalize("Prioriza la ultima tecla de direccion presionada (izquierda/derecha) cuando mantenes ambas apretadas (bc_snap_tap). Desactivado automaticamente en DDNet."), &g_Config.m_BcSnapTap, &Column, LineSize);
+	if(g_Config.m_BcSnapTap)
+	{
+		Column.HSplitTop(LineSize, &Button, &Column);
+		Ui()->DoScrollbarOption(&g_Config.m_BcSnapTapDelay, &g_Config.m_BcSnapTapDelay, &Button, TCLocalize("Delay de cambio (0 = instantaneo)"), 0, 200, &CUi::ms_LinearScrollbarScale, 0, "ms");
+	}
+	if(GameClient()->m_SnapTap.IsBlockedByCommunity())
+	{
+		Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+		Column.HSplitTop(16.0f, &Label, &Column);
+		TextRender()->TextColor(1.0f, 0.72f, 0.35f, 0.95f);
+		Ui()->DoLabel(&Label, TCLocalize("Bloqueado en servidores DDNet / DDraceNet / 0xF"), 11.5f, TEXTALIGN_ML);
+		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
+
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+
 	// ***** Fast Practice ***** //
 	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
 	s_SectionBoxesAc.push_back(Column);
