@@ -7293,6 +7293,23 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+
+	// ***** Hitbox Real (BestClient) ***** //
+	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
+	s_SectionBoxesAc.push_back(Column);
+	Column.HSplitTop(HeadlineHeight, &Label, &Column);
+	Ui()->DoLabel(&Label, TCLocalize("Hitbox Real"), HeadlineFontSize, TEXTALIGN_ML);
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+
+	DoCheckboxWithHelp(&g_Config.m_BcShowRealHitbox, TCLocalize("Mostrar hitbox real"), TCLocalize("Muestra un punto en el centro exacto de tu hitbox real (bc_show_real_hitbox)."), &g_Config.m_BcShowRealHitbox, &Column, LineSize);
+	if(g_Config.m_BcShowRealHitbox)
+	{
+		static CButtonContainer s_RealHitboxDotColorId;
+		DoLine_ColorPicker(&s_RealHitboxDotColorId, ColorPickerLineSize, ColorPickerLabelSize, ColorPickerLineSpacing, &Column, TCLocalize("Color del punto de hitbox real"), &g_Config.m_BcShowRealHitboxColor, color_cast<ColorRGBA>(ColorHSLA(DefaultConfig::BcShowRealHitboxColor, true)), false, nullptr, true);
+	}
+
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
 	}
 
 	if(VisualTab)
@@ -8885,12 +8902,14 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 		if(Voice.IsInCustomRoom() && Client()->State() == IClient::STATE_ONLINE)
 		{
-			const int ActiveDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-			const int LocalId = GameClient()->m_aLocalIds[ActiveDummy];
+			const int Local0 = GameClient()->m_aLocalIds[0];
+			const int Local1 = GameClient()->m_aLocalIds[1];
 			int ServerCandidates = 0;
 			for(int i = 0; i < MAX_CLIENTS; ++i)
 			{
-				if(i == LocalId || !GameClient()->m_aClients[i].m_Active)
+				if(i == Local0 || i == Local1)
+					continue;
+				if(!GameClient()->m_aClients[i].m_Active || !GameClient()->m_aClients[i].m_IsAClient || GameClient()->m_aClients[i].m_aName[0] == '\0')
 					continue;
 				const char *pSrvName = GameClient()->m_aClients[i].m_aName;
 				bool AlreadyInRoom = false;
@@ -8909,7 +8928,7 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 				{
 					Column.HSplitTop(MarginSmall, nullptr, &Column);
 					Column.HSplitTop(LineSize, &Label, &Column);
-					Ui()->DoLabel(&Label, TCLocalize("Invitar del servidor actual:"), FontSize * 0.9f, TEXTALIGN_ML);
+					Ui()->DoLabel(&Label, TCLocalize("Invitar usuarios con AClient:"), FontSize * 0.9f, TEXTALIGN_ML);
 				}
 				Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
 				Column.HSplitTop(LineSize, &Button, &Column);

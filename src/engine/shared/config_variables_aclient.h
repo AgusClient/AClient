@@ -314,3 +314,7 @@ MACRO_CONFIG_INT(ClFocusModeHideScoreboard, cl_focus_mode_hide_scoreboard, 0, 0,
 MACRO_CONFIG_INT(ClFocusModeAutoReply, cl_focus_mode_auto_reply, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Auto reply to mentions/whispers when focus mode hides chat")
 MACRO_CONFIG_STR(ClFocusModeAutoReplyMessage, cl_focus_mode_auto_reply_message, 128, "my chat is hidden", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Auto-reply message when focus mode hides chat")
 
+// Real Hitbox Center Dot (BestClient)
+MACRO_CONFIG_INT(BcShowRealHitbox, bc_show_real_hitbox, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show a dot at the center of your real hitbox")
+MACRO_CONFIG_COL(BcShowRealHitboxColor, bc_show_real_hitbox_color, 0xFFFFFFFFU, CFGFLAG_CLIENT | CFGFLAG_SAVE | CFGFLAG_COLALPHA, "Color of the real hitbox center dot")
+

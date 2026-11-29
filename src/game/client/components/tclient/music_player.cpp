@@ -3821,7 +3821,9 @@ public:
 
 	void UpdateHudReservation(CMusicPlayer *pOwner)
 	{
-		if(!HudLayout::IsEnabled(HudLayout::MODULE_MUSIC_PLAYER) || g_Config.m_BcMusicPlayer == 0 || (g_Config.m_ClFocusMode && g_Config.m_ClFocusModeHideSongPlayer))
+		const auto &MusicShare = pOwner->GameClient()->m_AClientMusicShare;
+		const bool ForceShowForShare = MusicShare.IsListening() || (pOwner->GameClient()->m_Menus.IsIngameGamePage() && MusicShare.HasPendingInvite());
+		if(!ForceShowForShare && (!HudLayout::IsEnabled(HudLayout::MODULE_MUSIC_PLAYER) || g_Config.m_BcMusicPlayer == 0 || (g_Config.m_ClFocusMode && g_Config.m_ClFocusModeHideSongPlayer)))
 		{
 			ResetHudState();
 			return;
@@ -4180,17 +4182,21 @@ void CMusicPlayer::OnUpdate()
 {
 	EnsureImpl();
 	const bool NeedMetadataForHost = GameClient() && (GameClient()->m_AClientMusicShare.IsHosting() || GameClient()->m_AClientMusicShare.IsWaitingAccept());
+	const bool ForceShowForShare = GameClient() && (GameClient()->m_AClientMusicShare.IsListening() || GameClient()->m_AClientMusicShare.HasPendingInvite());
 	if(g_Config.m_BcMusicPlayer == 0 && !NeedMetadataForHost)
 	{
 		if(m_pImpl->m_pProviderThread || m_pImpl->m_pVisualizer || m_pImpl->m_pLevelThread || m_pImpl->m_Snapshot.m_Valid)
 		{
 			const bool HadSnapshot = m_pImpl->m_Snapshot.m_Valid;
 			m_pImpl->StopBackgroundServices();
-			m_pImpl->ResetHudState();
+			if(!ForceShowForShare)
+				m_pImpl->ResetHudState();
 			m_pImpl->m_Lyrics.Disable();
 			if(HadSnapshot)
 				m_pImpl->ApplySnapshot(SNowPlayingSnapshot(), time_get());
 		}
+		if(ForceShowForShare)
+			m_pImpl->UpdateHudReservation(this);
 		return;
 	}
 
@@ -4343,9 +4349,9 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 		OverrideSnapshot.m_DurationMs = Remote.m_DurationMs;
 		OverrideSnapshot.m_PositionMs = Remote.m_PositionMs;
 		OverrideSnapshot.m_PlaybackState = (Remote.m_Playing && !MusicShare.IsMuted()) ? EMusicPlaybackState::PLAYING : EMusicPlaybackState::PAUSED;
-		OverrideSnapshot.m_CanPrev = false;
+		OverrideSnapshot.m_CanPrev = true;
 		OverrideSnapshot.m_CanPlayPause = true;
-		OverrideSnapshot.m_CanNext = false;
+		OverrideSnapshot.m_CanNext = true;
 		pSnapshot = &OverrideSnapshot;
 	}
 	else if(EscInviteActive && !m_pImpl->m_Snapshot.m_Valid)
@@ -4647,8 +4653,29 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 
 	if(ListeningShared)
 	{
+		if(Clicked && PrevHovered)
+			g_Config.m_AcMusicShareVolume = std::clamp(g_Config.m_AcMusicShareVolume - 10, 0, 200);
 		if(Clicked && PlayHovered)
 			MusicShare.ToggleMute();
+		if(Clicked && NextHovered)
+		{
+			g_Config.m_AcMusicShareVolume = std::clamp(g_Config.m_AcMusicShareVolume + 10, 0, 200);
+			if(MusicShare.IsMuted())
+				MusicShare.SetMuted(false);
+		}
+		if(AllowInteraction && PlayerHovered)
+		{
+			if(Input()->KeyPress(KEY_MOUSE_WHEEL_UP))
+			{
+				g_Config.m_AcMusicShareVolume = std::clamp(g_Config.m_AcMusicShareVolume + 5, 0, 200);
+				if(MusicShare.IsMuted())
+					MusicShare.SetMuted(false);
+			}
+			else if(Input()->KeyPress(KEY_MOUSE_WHEEL_DOWN))
+			{
+				g_Config.m_AcMusicShareVolume = std::clamp(g_Config.m_AcMusicShareVolume - 5, 0, 200);
+			}
+		}
 	}
 	else if(m_pImpl->m_pProviderThread)
 	{
@@ -4792,25 +4819,29 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 			Ui()->DoLabel(&Rect, pIcon, Rect.h * IconScale, TEXTALIGN_MC);
 			TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
 		};
-		RenderButtonIcon(UiPrevRect, FontIcon::BACKWARD_STEP, Snapshot.m_CanPrev, PrevHovered);
+		RenderButtonIcon(UiPrevRect, ListeningShared ? FontIcon::MINUS : FontIcon::BACKWARD_STEP, Snapshot.m_CanPrev, PrevHovered);
 		RenderButtonIcon(UiPlayRect, Snapshot.m_PlaybackState == EMusicPlaybackState::PLAYING ? FontIcon::PAUSE : FontIcon::PLAY, Snapshot.m_CanPlayPause, PlayHovered);
-		RenderButtonIcon(UiNextRect, FontIcon::FORWARD_STEP, Snapshot.m_CanNext, NextHovered);
+		RenderButtonIcon(UiNextRect, ListeningShared ? FontIcon::PLUS : FontIcon::FORWARD_STEP, Snapshot.m_CanNext, NextHovered);
 	}
 
 	// AClient Music Share strip & AClient-users dropdown attached to the Music Player island in ESC
 	static bool s_EscShareDropdownOpen = false;
 	static bool s_ShareMouseWasDown = false;
+	static bool s_DraggingShareVolume = false;
 	bool ShareOverlayHovered = false;
 	if(!EscGamePageActive)
 	{
 		s_EscShareDropdownOpen = false;
 		s_ShareMouseWasDown = false;
+		s_DraggingShareVolume = false;
 	}
 	else if(!ForcePreview && Client()->State() == IClient::STATE_ONLINE)
 	{
 		const bool ShareMouseDown = Ui()->MouseButton(0) != 0 || Input()->KeyIsPressed(KEY_MOUSE_1);
 		const bool ShareClicked = (Ui()->MouseButtonClicked(0) || Input()->KeyPress(KEY_MOUSE_1) || (ShareMouseDown && !s_ShareMouseWasDown));
 		s_ShareMouseWasDown = ShareMouseDown;
+		if(!ShareMouseDown || !MusicShare.IsListening())
+			s_DraggingShareVolume = false;
 
 		const float StripCenterX = UiViewRect.x + UiViewRect.w * 0.5f;
 		const float StripTopY = UiViewRect.y + UiViewRect.h + 4.0f;
@@ -4864,33 +4895,135 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 		{
 			s_EscShareDropdownOpen = false;
 			const float BoxW = std::max(UiViewRect.w, 250.0f);
-			const float BoxH = 24.0f;
+			const float BoxH = 46.0f;
 			CUIRect Bar(std::clamp(StripCenterX - BoxW * 0.5f, 6.0f, std::max(6.0f, UiScreen.w - BoxW - 6.0f)), StripTopY, BoxW, BoxH);
-			if(IsPointInsideRect(Bar, UiMousePos, 2.0f))
+			const bool BarHovered = IsPointInsideRect(Bar, UiMousePos, 2.0f);
+			if(BarHovered || s_DraggingShareVolume)
 				ShareOverlayHovered = true;
 
-			Bar.Draw(ColorRGBA(0.08f, 0.14f, 0.22f, 0.90f), IGraphics::CORNER_ALL, 5.0f);
-			CUIRect Inner = Bar;
-			Inner.Margin(3.0f, &Inner);
-			CUIRect LeaveBtn, MuteBtn;
-			Inner.VSplitRight(46.0f, &Inner, &LeaveBtn);
-			Inner.VSplitRight(4.0f, &Inner, nullptr);
-			Inner.VSplitRight(52.0f, &Inner, &MuteBtn);
-			Inner.VSplitRight(6.0f, &Inner, nullptr);
+			if(BarHovered && !PlayerHovered)
+			{
+				if(Input()->KeyPress(KEY_MOUSE_WHEEL_UP))
+				{
+					g_Config.m_AcMusicShareVolume = std::clamp(g_Config.m_AcMusicShareVolume + 5, 0, 200);
+					if(MusicShare.IsMuted())
+						MusicShare.SetMuted(false);
+				}
+				else if(Input()->KeyPress(KEY_MOUSE_WHEEL_DOWN))
+				{
+					g_Config.m_AcMusicShareVolume = std::clamp(g_Config.m_AcMusicShareVolume - 5, 0, 200);
+				}
+			}
 
+			Bar.Draw(ColorRGBA(0.08f, 0.14f, 0.22f, 0.92f), IGraphics::CORNER_ALL, 6.0f);
+			CUIRect Inner = Bar;
+			Inner.Margin(4.0f, &Inner);
+			CUIRect TopRow, VolRow;
+			Inner.HSplitTop(17.0f, &TopRow, &VolRow);
+			VolRow.HSplitTop(4.0f, nullptr, &VolRow);
+
+			// Top row: peer name + Mute + Salir
+			CUIRect LeaveBtn, MuteBtn;
+			TopRow.VSplitRight(44.0f, &TopRow, &LeaveBtn);
+			TopRow.VSplitRight(4.0f, &TopRow, nullptr);
+			TopRow.VSplitRight(50.0f, &TopRow, &MuteBtn);
+			TopRow.VSplitRight(6.0f, &TopRow, nullptr);
+
+			const bool Muted = MusicShare.IsMuted();
 			char aStatus[96];
-			str_format(aStatus, sizeof(aStatus), "Con %s (%d%%)", MusicShare.GetPeerName(), g_Config.m_AcMusicShareVolume);
-			TextRender()->TextColor(0.45f, 0.92f, 0.72f, 1.0f);
+			str_format(aStatus, sizeof(aStatus), "Con %s", MusicShare.GetPeerName());
+			TextRender()->TextColor(Muted ? ColorRGBA(0.86f, 0.52f, 0.52f, 0.96f) : ColorRGBA(0.45f, 0.92f, 0.72f, 1.0f));
 			SLabelProperties StProps;
-			StProps.m_MaxWidth = Inner.w;
+			StProps.m_MaxWidth = TopRow.w;
 			StProps.m_EllipsisAtEnd = true;
-			Ui()->DoLabel(&Inner, aStatus, 10.5f, TEXTALIGN_ML, StProps);
+			Ui()->DoLabel(&TopRow, aStatus, 10.2f, TEXTALIGN_ML, StProps);
 			TextRender()->TextColor(TextRender()->DefaultTextColor());
 
-			if(DrawPillBtn(MuteBtn, MusicShare.IsMuted() ? "Muted" : "Mute", MusicShare.IsMuted() ? ColorRGBA(0.72f, 0.25f, 0.25f, 0.90f) : ColorRGBA(0.22f, 0.28f, 0.36f, 0.85f), 10.0f))
+			if(DrawPillBtn(MuteBtn, Muted ? "Muted" : "Mute", Muted ? ColorRGBA(0.72f, 0.25f, 0.25f, 0.90f) : ColorRGBA(0.22f, 0.28f, 0.36f, 0.85f), 9.8f))
 				MusicShare.ToggleMute();
-			if(DrawPillBtn(LeaveBtn, Localize("Salir"), ColorRGBA(0.76f, 0.22f, 0.22f, 0.90f), 10.0f))
+			if(DrawPillBtn(LeaveBtn, Localize("Salir"), ColorRGBA(0.76f, 0.22f, 0.22f, 0.90f), 9.8f))
+			{
+				s_DraggingShareVolume = false;
 				MusicShare.StopSession(true);
+			}
+
+			// Bottom row: Vol [-] [====o-----] [+] 100%
+			CUIRect VolLabel, VolMinusBtn, VolPlusBtn, VolPctRect, SliderArea;
+			VolRow.VSplitLeft(22.0f, &VolLabel, &SliderArea);
+			SliderArea.VSplitLeft(16.0f, &VolMinusBtn, &SliderArea);
+			SliderArea.VSplitLeft(4.0f, nullptr, &SliderArea);
+			SliderArea.VSplitRight(31.0f, &SliderArea, &VolPctRect);
+			SliderArea.VSplitRight(4.0f, &SliderArea, nullptr);
+			SliderArea.VSplitRight(16.0f, &SliderArea, &VolPlusBtn);
+			SliderArea.VSplitRight(4.0f, &SliderArea, nullptr);
+
+			TextRender()->TextColor(0.74f, 0.83f, 0.94f, 0.92f);
+			Ui()->DoLabel(&VolLabel, "Vol", 9.5f, TEXTALIGN_ML);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+
+			if(DrawPillBtn(VolMinusBtn, "-", ColorRGBA(0.18f, 0.24f, 0.33f, 0.88f), 10.5f))
+				g_Config.m_AcMusicShareVolume = std::clamp(g_Config.m_AcMusicShareVolume - 10, 0, 200);
+			if(DrawPillBtn(VolPlusBtn, "+", ColorRGBA(0.18f, 0.24f, 0.33f, 0.88f), 10.5f))
+			{
+				g_Config.m_AcMusicShareVolume = std::clamp(g_Config.m_AcMusicShareVolume + 10, 0, 200);
+				if(MusicShare.IsMuted())
+					MusicShare.SetMuted(false);
+			}
+
+			const float TrackPad = 4.0f;
+			const float TrackX = SliderArea.x + TrackPad;
+			const float TrackW = std::max(1.0f, SliderArea.w - TrackPad * 2.0f);
+			const bool SliderHovered = IsPointInsideRect(SliderArea, UiMousePos, 2.0f);
+			if(SliderHovered)
+				ShareOverlayHovered = true;
+			if(ShareClicked && SliderHovered)
+				s_DraggingShareVolume = true;
+			if(s_DraggingShareVolume)
+			{
+				const float Ratio = std::clamp((UiMousePos.x - TrackX) / TrackW, 0.0f, 1.0f);
+				const int NewVol = std::clamp((int)std::lround(Ratio * 200.0f), 0, 200);
+				g_Config.m_AcMusicShareVolume = NewVol;
+				if(NewVol > 0 && MusicShare.IsMuted())
+					MusicShare.SetMuted(false);
+			}
+
+			const bool EffectiveMuted = MusicShare.IsMuted();
+			const float VolRatio = std::clamp(g_Config.m_AcMusicShareVolume / 200.0f, 0.0f, 1.0f);
+			const float TrackH = 5.0f;
+			const float TrackY = SliderArea.y + (SliderArea.h - TrackH) * 0.5f;
+			CUIRect TrackRect(TrackX, TrackY, TrackW, TrackH);
+			TrackRect.Draw(ColorRGBA(0.16f, 0.22f, 0.31f, 0.95f), IGraphics::CORNER_ALL, TrackH * 0.5f);
+
+			// Subtle 100% reference tick at center (range 0-200%)
+			CUIRect MidTick(TrackX + TrackW * 0.5f - 0.5f, TrackY - 1.5f, 1.0f, TrackH + 3.0f);
+			MidTick.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.22f), IGraphics::CORNER_NONE, 0.0f);
+
+			const float FillW = TrackW * VolRatio;
+			if(FillW > 0.5f)
+			{
+				CUIRect FillRect(TrackX, TrackY, FillW, TrackH);
+				FillRect.Draw(
+					EffectiveMuted ? ColorRGBA(0.64f, 0.34f, 0.34f, 0.72f) : ColorRGBA(0.32f, 0.86f, 0.66f, 0.95f),
+					IGraphics::CORNER_ALL,
+					TrackH * 0.5f);
+			}
+
+			const float KnobSize = (SliderHovered || s_DraggingShareVolume) ? 10.5f : 9.0f;
+			CUIRect KnobRect(
+				TrackX + FillW - KnobSize * 0.5f,
+				SliderArea.y + (SliderArea.h - KnobSize) * 0.5f,
+				KnobSize,
+				KnobSize);
+			KnobRect.Draw(
+				EffectiveMuted ? ColorRGBA(0.78f, 0.60f, 0.60f, 0.96f) : ColorRGBA(0.96f, 0.99f, 1.0f, 1.0f),
+				IGraphics::CORNER_ALL,
+				KnobSize * 0.5f);
+
+			char aVolPct[16];
+			str_format(aVolPct, sizeof(aVolPct), "%d%%", g_Config.m_AcMusicShareVolume);
+			TextRender()->TextColor(EffectiveMuted ? ColorRGBA(0.75f, 0.52f, 0.52f, 0.90f) : ColorRGBA(0.92f, 0.96f, 1.0f, 0.98f));
+			Ui()->DoLabel(&VolPctRect, aVolPct, 9.5f, TEXTALIGN_MR);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
 		}
 		else if(MusicShare.IsHosting() || MusicShare.IsWaitingAccept())
 		{

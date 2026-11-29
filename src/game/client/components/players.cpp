@@ -1393,6 +1393,49 @@ void CPlayers::RenderPlayer(
 
 	RenderTools()->RenderTee(&State, &RenderInfo, Player.m_Emote, Direction, Position, Alpha, Local);
 
+	if(g_Config.m_BcShowRealHitbox && !RenderGhost && ClientId >= 0 && ClientId == GameClient()->m_aLocalIds[g_Config.m_ClDummy] && !GameClient()->m_Snap.m_SpecInfo.m_Active)
+	{
+		// Cached HSLA->RGBA conversion (only recomputes when config color changes)
+		static unsigned int s_LastRealHitboxColor = 0;
+		static bool s_HasCachedRealHitboxColor = false;
+		static ColorRGBA s_CachedRealHitboxColor(1.0f, 1.0f, 1.0f, 1.0f);
+		if(!s_HasCachedRealHitboxColor || s_LastRealHitboxColor != g_Config.m_BcShowRealHitboxColor)
+		{
+			s_LastRealHitboxColor = g_Config.m_BcShowRealHitboxColor;
+			s_CachedRealHitboxColor = color_cast<ColorRGBA>(ColorHSLA(s_LastRealHitboxColor, true));
+			s_HasCachedRealHitboxColor = true;
+		}
+
+		if(s_CachedRealHitboxColor.a > 0.001f)
+		{
+			// Compile-time 12-segment radius 2.0f circle LUT (0 cos/sin calls per frame)
+			static constexpr float S = 1.7320508f; // 2.0f * sqrt(3)/2
+			static constexpr vec2 s_aCircleOffsets[12] = {
+				vec2(2.0f, 0.0f), vec2(S, 1.0f), vec2(1.0f, S),
+				vec2(0.0f, 2.0f), vec2(-1.0f, S), vec2(-S, 1.0f),
+				vec2(-2.0f, 0.0f), vec2(-S, -1.0f), vec2(-1.0f, -S),
+				vec2(0.0f, -2.0f), vec2(1.0f, -S), vec2(S, -1.0f),
+			};
+			IGraphics::CFreeformItem aItems[6];
+			for(int s = 0; s < 6; ++s)
+			{
+				const vec2 &P1 = s_aCircleOffsets[s * 2];
+				const vec2 &P2 = s_aCircleOffsets[s * 2 + 1];
+				const vec2 &P3 = s_aCircleOffsets[(s * 2 + 2) % 12];
+				aItems[s] = IGraphics::CFreeformItem(
+					Position.x, Position.y,
+					Position.x + P1.x, Position.y + P1.y,
+					Position.x + P3.x, Position.y + P3.y,
+					Position.x + P2.x, Position.y + P2.y);
+			}
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(s_CachedRealHitboxColor);
+			Graphics()->QuadsDrawFreeform(aItems, 6);
+			Graphics()->QuadsEnd();
+		}
+	}
+
 	float TeeAnimScale, TeeBaseSize;
 	CRenderTools::GetRenderTeeAnimScaleAndBaseSize(&RenderInfo, TeeAnimScale, TeeBaseSize);
 	vec2 BodyPos = Position + vec2(State.GetBody()->m_X, State.GetBody()->m_Y) * TeeAnimScale;
