@@ -321,7 +321,7 @@ private:
 	void BuildLiveInput(CNetObj_PlayerInput &OutInput, bool Dummy) const;
 	void BuildLiveInputByConn(CNetObj_PlayerInput &OutInput, int Conn) const;
 	void TickPracticeWorld();
-	void StorePredictionState(int Tick, int FinalTickRegular, int FinalTickOthers, int FinalTickSelf);
+	void StorePredictionState(int Tick, int FinalTickRegular, int FinalTickMove, int FinalTickSelf);
 	void SeedPredictionHistory();
 	void CachePredictedCore(int ClientId, const CCharacterCore &Core);
 	void CachePrevPredictedCore(int ClientId, const CCharacterCore &Core);

@@ -2121,10 +2121,9 @@ void CFastPractice::PublishParticipantCores(int LocalClientId, int DummyClientId
 	RepublishCachedCores();
 }
 
-void CFastPractice::StorePredictionState(int Tick, int FinalTickRegular, int FinalTickOthers, int FinalTickSelf)
+void CFastPractice::StorePredictionState(int Tick, int FinalTickRegular, int FinalTickMove, int FinalTickSelf)
 {
-	(void)FinalTickOthers;
-	const int FinalTickMove = std::min(FinalTickSelf, FinalTickRegular + AcInputs::PredictionTicks(AcInputs::EffectiveOffsetTicksMove(false)));
+	FinalTickMove = std::min(FinalTickSelf, FinalTickMove);
 	const int aIds[] = {m_EnableLocalClientId, m_EnableDummyClientId};
 	for(const int ClientId : aIds)
 	{
@@ -2152,7 +2151,6 @@ void CFastPractice::StorePredictionState(int Tick, int FinalTickRegular, int Fin
 			m_aFastRenderValid[ClientId] = true;
 		}
 	}
-	RepublishCachedCores();
 }
 
 bool CFastPractice::GetFastInputRenderCharacter(int ClientId, CNetObj_Character &Prev, CNetObj_Character &Cur) const
@@ -2358,7 +2356,6 @@ void CFastPractice::TickPracticeWorld()
 	const int FastInputTicks = AcInputs::PredictionTicks(FastInputOffsetTicks);
 	const float FastInputMoveOffsetTicks = AcInputs::EffectiveOffsetTicksMove(false);
 	const int FastInputMoveTicks = AcInputs::PredictionTicks(FastInputMoveOffsetTicks);
-	const int FastInputOthersTicks = AcInputs::AnyOthers() ? AcInputs::PredictionTicksOthers(FastInputOffsetTicks) : 0;
 	const int FinalTickRegular = Client()->PredGameTick(g_Config.m_ClDummy);
 
 	// Small backward PredGameTick jitter must not wipe the practice session
@@ -2380,8 +2377,9 @@ void CFastPractice::TickPracticeWorld()
 
 	const int FinalTickSelf = FinalTickRegular + FastInputTicks;
 	const int FinalTickMove = FinalTickRegular + FastInputMoveTicks;
-	const int FinalTickOthers = FinalTickRegular + FastInputOthersTicks;
-	const bool FastInputOverrun = FinalTickSelf > FinalTickRegular;
+	const int LookaheadTicksSelf = ((g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2) && FastInputTicks > 0) ? 1 : 0;
+	const int FinalTickMax = FinalTickSelf + LookaheadTicksSelf;
+	const bool FastInputOverrun = FinalTickMax > FinalTickRegular;
 
 	if(FastInputOverrun)
 		std::fill(std::begin(m_aFastRenderValid), std::end(m_aFastRenderValid), false);
@@ -2395,7 +2393,7 @@ void CFastPractice::TickPracticeWorld()
 	SyncPracticeWorldConfig(m_PracticeWorld);
 	if(FastInputOverrun && BaseGameTick == FinalTickRegular)
 	{
-		StorePredictionState(FinalTickRegular, FinalTickRegular, FinalTickOthers, FinalTickSelf);
+		StorePredictionState(FinalTickRegular, FinalTickRegular, FinalTickMove, FinalTickSelf);
 		CopyDynamicWorld(m_FastOverrunWorld, m_PracticeWorld, false);
 		SyncPracticeWorldConfig(m_FastOverrunWorld);
 		HasRegularWorld = true;
@@ -2404,7 +2402,7 @@ void CFastPractice::TickPracticeWorld()
 	const int aParticipantIds[] = {LocalClientId, DummyClientId};
 	const bool TrackExplosives = !GameClient()->m_SuppressEvents || g_Config.m_SndGame;
 
-	for(int Tick = BaseGameTick + 1; Tick <= FinalTickSelf; Tick++)
+	for(int Tick = BaseGameTick + 1; Tick <= FinalTickMax; Tick++)
 	{
 		pLocalChar = m_PracticeWorld.GetCharacterById(LocalClientId);
 		pDummyChar = (m_RequireDummy && DummyClientId >= 0) ? m_PracticeWorld.GetCharacterById(DummyClientId) : nullptr;
@@ -2619,7 +2617,7 @@ void CFastPractice::TickPracticeWorld()
 				TrackFireSound(DummyClientId, pDummyChar);
 		}
 
-		StorePredictionState(Tick, FinalTickRegular, FinalTickOthers, FinalTickSelf);
+		StorePredictionState(Tick, FinalTickRegular, FinalTickMove, FinalTickSelf);
 
 		if(RegularTick && Tick == FinalTickRegular)
 		{
@@ -2645,6 +2643,7 @@ void CFastPractice::TickPracticeWorld()
 	if(!FastInputOverrun)
 		std::fill(std::begin(m_aFastRenderValid), std::end(m_aFastRenderValid), false);
 
+	RepublishCachedCores();
 	GameClient()->m_PredictedDummyId = CurrentPracticeDummyId();
 	GameClient()->m_PredictedTick = FinalTickRegular;
 	if(GameClient()->m_NewPredictedTick)
@@ -2734,7 +2733,6 @@ void CFastPractice::SyncFromPrediction()
 		return;
 
 	Pending.m_HasPendingTeleport = false;
-	RepublishCachedCores();
 	UpdateFreezeSkinDebounce();
 	UpdateGhostData();
 

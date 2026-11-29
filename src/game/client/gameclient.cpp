@@ -3235,7 +3235,7 @@ void CGameClient::OnPredict()
 		// m_PrevPredictedWorld.CopyWorld(&m_PrevRegularPredictedWorld); // not sure if this is worth performance cost, it seems to not matter
 	}
 
-	if(g_Config.m_TcRemoveAnti)
+	if(g_Config.m_TcRemoveAnti && !PracticeActive)
 	{
 		m_ExtraPredictedWorld.CopyWorldClean(&m_PredictedWorld);
 
@@ -3403,7 +3403,10 @@ void CGameClient::OnPredict()
 
 			CCharacter *pChar = m_PredSmoothingWorld.GetCharacterById(i);
 			if(!pChar)
+			{
+				m_aClients[i].m_ValidAntipingSmooth = false;
 				continue;
+			}
 
 			vec2 PredPos = m_aClients[i].m_RegularPredicted.m_Pos;
 
@@ -4830,6 +4833,17 @@ void CGameClient::UpdateRenderedCharacters()
 	const bool PracticeActive = m_FastPractice.Active();
 	const int PracticeControlledId = PracticeActive ? m_FastPractice.ControlledPracticeId() : -1;
 	const int PracticePartnerId = PracticeActive ? m_FastPractice.PartnerPracticeId() : -1;
+	const bool RealWorldPredicting = !PracticeActive ||
+					 (m_Snap.m_LocalClientId >= 0 &&
+						 m_Snap.m_aCharacters[m_Snap.m_LocalClientId].m_Active &&
+						 !(m_Snap.m_pGameInfoObj && (m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_PAUSED)));
+
+	// Resolve local frozen state up-front so all client IDs see the same value this frame
+	const int FrozenCheckId = PracticeActive ? PracticeControlledId : m_Snap.m_LocalClientId;
+	CCharacter *pLocalFrozenChar = (FrozenCheckId >= 0 && FrozenCheckId < MAX_CLIENTS) ?
+					       (PracticeActive ? m_FastPractice.PracticeWorld().GetCharacterById(FrozenCheckId) : m_PredictedWorld.GetCharacterById(FrozenCheckId)) :
+					       nullptr;
+	Client()->m_IsLocalFrozen = pLocalFrozenChar && pLocalFrozenChar->m_FreezeTime > 0;
 
 	const float FastInputOffsetTicks = AcInputs::EffectiveOffsetTicks(false);
 	const int FastInputTicks = AcInputs::PredictionTicks(FastInputOffsetTicks);
@@ -4838,6 +4852,16 @@ void CGameClient::UpdateRenderedCharacters()
 	const int FastInputTicksOthers = FastInputOthers ? AcInputs::PredictionTicksOthers(FastInputOffsetTicksOthers) : 0;
 	const bool HasFastInput = FastInputTicks > 0;
 	const bool HasFastInputOthers = FastInputTicksOthers > 0;
+
+	// Hoist per-frame invariants out of the MAX_CLIENTS loop
+	const bool PredictActive = Predict();
+	const bool CanPredictOthers = RealWorldPredicting && PredictActive;
+	const bool PredictDummyActive = PredictDummy();
+	const int DummyClientId = m_aLocalIds[!g_Config.m_ClDummy];
+	const int AntiPingMode = AntiPingPlayers();
+	const float IntraTick = Client()->IntraGameTick(g_Config.m_ClDummy);
+	const float PredIntraTick = Client()->PredIntraGameTick(g_Config.m_ClDummy);
+	const bool ImmediateOthers = HasFastInputOthers && AcInputs::ImmediateOthers();
 
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
@@ -4857,16 +4881,16 @@ void CGameClient::UpdateRenderedCharacters()
 			UnpredPos = mix(
 				vec2(m_Snap.m_aCharacters[i].m_Prev.m_X, m_Snap.m_aCharacters[i].m_Prev.m_Y),
 				vec2(m_Snap.m_aCharacters[i].m_Cur.m_X, m_Snap.m_aCharacters[i].m_Cur.m_Y),
-				Client()->IntraGameTick(g_Config.m_ClDummy));
+				IntraTick);
 		}
 		vec2 Pos = UnpredPos;
-		CCharacter *pChar = IsPracticeParticipant ? m_FastPractice.PracticeWorld().GetCharacterById(i) : m_PredictedWorld.GetCharacterById(i);
+		CCharacter *pChar = IsPracticeParticipant ? m_FastPractice.PracticeWorld().GetCharacterById(i) : (CanPredictOthers ? m_PredictedWorld.GetCharacterById(i) : nullptr);
 
-		if(i == (PracticeActive ? PracticeControlledId : m_Snap.m_LocalClientId))
-			Client()->m_IsLocalFrozen = pChar && pChar->m_FreezeTime > 0;
+		if(!RealWorldPredicting && !IsPracticeParticipant)
+			m_aClients[i].m_ValidAntipingSmooth = false;
 
-		const bool IsDummy = PredictDummy() && i == m_aLocalIds[!g_Config.m_ClDummy];
-		bool AntiPingPlayer = AntiPingPlayers() == 1 || (AntiPingPlayers() >= 2 && (IsDummy || (pChar && pChar->IsInterfering())));
+		const bool IsDummy = PredictDummyActive && i == DummyClientId;
+		const bool AntiPingPlayer = AntiPingMode == 1 || (AntiPingMode >= 2 && (IsDummy || (pChar && pChar->IsInterfering())));
 
 		if(IsPracticeParticipant && pChar)
 		{
@@ -4889,11 +4913,9 @@ void CGameClient::UpdateRenderedCharacters()
 			Pos = mix(
 				vec2(m_aClients[i].m_RenderPrev.m_X, m_aClients[i].m_RenderPrev.m_Y),
 				vec2(m_aClients[i].m_RenderCur.m_X, m_aClients[i].m_RenderCur.m_Y),
-				Client()->PredIntraGameTick(g_Config.m_ClDummy));
+				PredIntraTick);
 
-			if(g_Config.m_TcRemoveAnti)
-				Pos = GetFreezePos(i);
-			else if(HasFastInput)
+			if(HasFastInput)
 				Pos = GetFastInputPos(i);
 
 			if(pChar->m_NinjaJetpack && pChar->m_FreezeTime == 0)
@@ -4906,7 +4928,7 @@ void CGameClient::UpdateRenderedCharacters()
 				m_aClients[i].m_RenderCur.m_Weapon = m_aClients[i].m_Predicted.m_ActiveWeapon;
 			}
 		}
-		else if(Predict() && (i == m_Snap.m_LocalClientId || (AntiPingPlayer && !IsOtherTeam(i))) && pChar)
+		else if(CanPredictOthers && (i == m_Snap.m_LocalClientId || (AntiPingPlayer && !IsOtherTeam(i))) && pChar)
 		{
 			m_aClients[i].m_Predicted.Write(&m_aClients[i].m_RenderCur);
 			m_aClients[i].m_PrevPredicted.Write(&m_aClients[i].m_RenderPrev);
@@ -4916,14 +4938,14 @@ void CGameClient::UpdateRenderedCharacters()
 			Pos = mix(
 				vec2(m_aClients[i].m_RenderPrev.m_X, m_aClients[i].m_RenderPrev.m_Y),
 				vec2(m_aClients[i].m_RenderCur.m_X, m_aClients[i].m_RenderCur.m_Y),
-				m_aClients[i].m_IsPredicted ? Client()->PredIntraGameTick(g_Config.m_ClDummy) : Client()->IntraGameTick(g_Config.m_ClDummy));
+				PredIntraTick);
 
 			if(g_Config.m_TcRemoveAnti)
 				Pos = GetFreezePos(i);
-			else if(HasFastInput && (i == m_Snap.m_LocalClientId || IsDummy || IsPracticeParticipant))
+			else if(HasFastInput && (i == m_Snap.m_LocalClientId || IsDummy))
 				Pos = GetFastInputPos(i);
 
-			if(i == m_Snap.m_LocalClientId || IsDummy || IsPracticeParticipant)
+			if(i == m_Snap.m_LocalClientId || IsDummy)
 			{
 				m_aClients[i].m_IsPredictedLocal = true;
 				if(AntiPingGunfire() && ((pChar->m_NinjaJetpack && pChar->m_FreezeTime == 0) || m_Snap.m_aCharacters[i].m_Cur.m_Weapon != WEAPON_NINJA || m_Snap.m_aCharacters[i].m_Cur.m_Weapon == m_aClients[i].m_Predicted.m_ActiveWeapon))
@@ -4943,12 +4965,12 @@ void CGameClient::UpdateRenderedCharacters()
 					Pos = GetSmoothPos(i);
 
 				if(g_Config.m_TcAntiPingImproved && m_aClients[i].m_ValidAntipingSmooth)
-					Pos = mix(m_aClients[i].m_PrevImprovedPredPos, m_aClients[i].m_ImprovedPredPos, Client()->PredIntraGameTick(g_Config.m_ClDummy));
+					Pos = mix(m_aClients[i].m_PrevImprovedPredPos, m_aClients[i].m_ImprovedPredPos, PredIntraTick);
 
-				if(HasFastInputOthers && AcInputs::ImmediateOthers())
+				if(ImmediateOthers)
 					Pos = GetFastInputPos(i);
 
-				if(g_Config.m_TcRemoveAnti && m_pClient->m_IsLocalFrozen)
+				if(!PracticeActive && g_Config.m_TcRemoveAnti && m_pClient->m_IsLocalFrozen)
 					Pos = GetFreezePos(i);
 				else if(HasFastInputOthers && !g_Config.m_TcAntiPingImproved)
 					Pos = GetFastInputPos(i);
@@ -4956,7 +4978,7 @@ void CGameClient::UpdateRenderedCharacters()
 				if(g_Config.m_TcShowOthersGhosts && g_Config.m_TcSwapGhosts && !(m_aClients[i].m_FreezeEnd > 0 && g_Config.m_TcHideFrozenGhosts))
 					Pos = UnpredPos;
 
-				if(g_Config.m_TcUnpredOthersInFreeze && Client()->m_IsLocalFrozen)
+				if(!PracticeActive && g_Config.m_TcUnpredOthersInFreeze && Client()->m_IsLocalFrozen)
 					Pos = UnpredPos;
 			}
 		}
@@ -5230,8 +5252,9 @@ bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutH
 	if(ClientId < 0 || ClientId >= MAX_CLIENTS || !m_aClients[ClientId].m_IsPredicted)
 		return false;
 
-	const bool IsLocalForFastInput = ClientId == m_Snap.m_LocalClientId || (PredictDummy() && ClientId == m_aLocalIds[!g_Config.m_ClDummy]) || (m_FastPractice.Active() && m_FastPractice.IsPracticeParticipant(ClientId));
-	if(g_Config.m_TcRemoveAnti && (IsLocalForFastInput || m_pClient->m_IsLocalFrozen))
+	const bool IsPracticePart = m_FastPractice.Active() && m_FastPractice.IsPracticeParticipant(ClientId);
+	const bool IsLocalForFastInput = ClientId == m_Snap.m_LocalClientId || (PredictDummy() && ClientId == m_aLocalIds[!g_Config.m_ClDummy]) || IsPracticePart;
+	if(!IsPracticePart && g_Config.m_TcRemoveAnti && (IsLocalForFastInput || m_pClient->m_IsLocalFrozen))
 		return false;
 
 	const bool AllowedOthers = !IsLocalForFastInput &&

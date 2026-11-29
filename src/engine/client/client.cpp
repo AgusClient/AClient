@@ -5313,7 +5313,11 @@ int main(int argc, const char **argv)
 	{
 		g_Config.m_AcOptimizerFpsFogRenderRect = 0;
 	}
-	g_Config.m_AcConfigVersion = 3;
+	if(g_Config.m_AcConfigVersion < 4)
+	{
+		g_Config.m_AcFastPracticeFastInputOverride = 0;
+	}
+	g_Config.m_AcConfigVersion = 4;
 
 
 	// parse the command line arguments

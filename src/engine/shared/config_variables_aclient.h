@@ -41,7 +41,7 @@ MACRO_CONFIG_INT(AcMiniStatboardY, ac_mini_statboard_y, 50, 0, 100, CFGFLAG_CLIE
 MACRO_CONFIG_INT(AcFastPracticeGhostAlpha, ac_fast_practice_ghost_alpha, 45, 0, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Ghost transparency percentage in Fast Practice mode")
 MACRO_CONFIG_INT(AcFastPracticeShowText, ac_fast_practice_show_text, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show top practice mode text (/tc /invincible) in Fast Practice")
 MACRO_CONFIG_INT(AcFastPracticeSpecOriginal, ac_fast_practice_spec_original, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Put original tee in spectator mode (/spec) when activating Fast Practice")
-MACRO_CONFIG_INT(AcFastPracticeFastInputOverride, ac_fast_practice_fast_input_override, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Override Fast Input prediction amount while in Fast Practice")
+MACRO_CONFIG_INT(AcFastPracticeFastInputOverride, ac_fast_practice_fast_input_override, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Override Fast Input prediction amount while in Fast Practice")
 MACRO_CONFIG_INT(AcFastPracticeFastInputAmount, ac_fast_practice_fast_input_amount, 20, 0, 40, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fast input prediction offset in ms while in Fast Practice")
 
 // Auto Team Lock
