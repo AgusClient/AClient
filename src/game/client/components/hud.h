@@ -104,6 +104,10 @@ class CHud : public CComponent
 	float m_PrevScoreLayoutX = -1.0f;
 	float m_PrevScoreLayoutY = -1.0f;
 	bool m_PrevScorePosOverride = false;
+	float m_LastTextInfoScale = -1.0f;
+	float m_LastTextInfoRightX = -1.0f;
+	float m_LastTextInfoY = -1.0f;
+	float m_LastMovementInfoScale = -1.0f;
 
 	void RenderSpectatorHud();
 	void RenderWarmupTimer();

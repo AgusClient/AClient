@@ -253,6 +253,15 @@ void CAClientGameSkins::SetEntitiesBlacklisted(const char *pName, bool Blacklist
 		auto it = m_mLoadedEntitiesTextures.find(pName);
 		if(it != m_mLoadedEntitiesTextures.end())
 		{
+			if(GameClient())
+			{
+				GameClient()->m_Players.ClearQueuedHookedTiles();
+				for(int i = 0; i < MAX_CLIENTS; ++i)
+				{
+					if(GameClient()->m_aClients[i].m_CustomEntitiesTexture.Id() == it->second.Id())
+						GameClient()->m_aClients[i].m_CustomEntitiesTexture = IGraphics::CTextureHandle();
+				}
+			}
 			Graphics()->UnloadTexture(&it->second);
 			m_mLoadedEntitiesTextures.erase(it);
 		}
@@ -760,13 +769,6 @@ void CAClientGameSkins::StartDownload(const char *pSkinName)
 	m_pDownloadRequest->Header("User-Agent: AClient");
 	m_DownloadingSkinName = pSkinName;
 	Http()->Run(m_pDownloadRequest);
-
-	if(g_Config.m_AcGameskinDownloadEcho && GameClient())
-	{
-		char aBuf[256];
-		str_format(aBuf, sizeof(aBuf), "[AClient] Descargando gameskin '%s'...", pSkinName);
-		GameClient()->m_Chat.Echo(aBuf);
-	}
 }
 
 bool CAClientGameSkins::CanDownloadEntities() const
@@ -863,13 +865,6 @@ void CAClientGameSkins::StartEntitiesDownload(const char *pEntitiesName)
 	m_pDownloadEntitiesRequest->Header("User-Agent: AClient");
 	m_DownloadingEntitiesName = aCleanName;
 	Http()->Run(m_pDownloadEntitiesRequest);
-
-	if(g_Config.m_AcGameskinDownloadEcho && GameClient())
-	{
-		char aBuf[256];
-		str_format(aBuf, sizeof(aBuf), "[AClient] Descargando entities '%s'...", aCleanName);
-		GameClient()->m_Chat.Echo(aBuf);
-	}
 }
 
 IGraphics::CTextureHandle CAClientGameSkins::GetOrLoadEntitiesTexture(const char *pName)
@@ -1746,10 +1741,14 @@ void CAClientGameSkins::OnRender()
 		{
 			if(!m_DownloadingSkinName.empty())
 			{
+				const int StatusCode = m_pDownloadRequest->StatusCode();
 				if(g_Config.m_AcGameskinDownloadEcho && GameClient())
 				{
 					char aBuf[256];
-					str_format(aBuf, sizeof(aBuf), "[AClient] Error al descargar gameskin '%s'.", m_DownloadingSkinName.c_str());
+					if(StatusCode == 404)
+						str_format(aBuf, sizeof(aBuf), "[AClient] Gameskin '%s' no esta en la base de datos.", m_DownloadingSkinName.c_str());
+					else
+						str_format(aBuf, sizeof(aBuf), "[AClient] Error al descargar gameskin '%s'.", m_DownloadingSkinName.c_str());
 					GameClient()->m_Chat.Echo(aBuf);
 				}
 				m_sFailedSkins.insert(m_DownloadingSkinName);
@@ -1781,10 +1780,14 @@ void CAClientGameSkins::OnRender()
 		{
 			if(!m_DownloadingEntitiesName.empty())
 			{
+				const int StatusCode = m_pDownloadEntitiesRequest->StatusCode();
 				if(g_Config.m_AcGameskinDownloadEcho && GameClient())
 				{
 					char aBuf[256];
-					str_format(aBuf, sizeof(aBuf), "[AClient] Error al descargar entities '%s'.", m_DownloadingEntitiesName.c_str());
+					if(StatusCode == 404)
+						str_format(aBuf, sizeof(aBuf), "[AClient] Entities '%s' no esta en la base de datos.", m_DownloadingEntitiesName.c_str());
+					else
+						str_format(aBuf, sizeof(aBuf), "[AClient] Error al descargar entities '%s'.", m_DownloadingEntitiesName.c_str());
 					GameClient()->m_Chat.Echo(aBuf);
 				}
 				m_sFailedEntities.insert(m_DownloadingEntitiesName);

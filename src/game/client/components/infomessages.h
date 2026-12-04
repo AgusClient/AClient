@@ -55,11 +55,12 @@ class CInfoMessages : public CComponent
 
 	CInfoMsg m_aInfoMsgs[MAX_INFOMSGS];
 	int m_InfoMsgCurrent;
+	float m_LastHudScale = -1.0f;
 
 	CInfoMsg CreateInfoMsg(EType Type);
 	void AddInfoMsg(const CInfoMsg &InfoMsg);
-	void RenderKillMsg(const CInfoMsg &InfoMsg, float x, float y);
-	void RenderFinishMsg(const CInfoMsg &InfoMsg, float x, float y);
+	void RenderKillMsg(const CInfoMsg &InfoMsg, float x, float y, float AlphaMult = 1.0f);
+	void RenderFinishMsg(const CInfoMsg &InfoMsg, float x, float y, float AlphaMult = 1.0f);
 
 	void OnTeamKillMessage(const struct CNetMsg_Sv_KillMsgTeam *pMsg);
 	void OnKillMessage(const struct CNetMsg_Sv_KillMsg *pMsg);

@@ -1047,16 +1047,7 @@ void CRaceStats::UpdateMiniStatboardCache()
 		Row.m_NameWidth = TextRender()->TextWidth(FontSize, Row.m_aName, -1, -1.0f);
 		Row.m_NumCols = 0;
 
-		if(g_Config.m_AcMiniStatboardShowTees && GameClient()->m_Snap.m_apPlayerInfos[CID] && GameClient()->m_aClients[CID].m_Active)
-		{
-			Row.m_HasTee = true;
-			Row.m_TeeInfo = GameClient()->m_aClients[CID].m_RenderInfo;
-			Row.m_TeeInfo.m_Size = TeeSize;
-		}
-		else
-		{
-			Row.m_HasTee = false;
-		}
+		Row.m_HasTee = (g_Config.m_AcMiniStatboardShowTees && GameClient()->m_Snap.m_apPlayerInfos[CID] && GameClient()->m_aClients[CID].m_Active);
 
 		auto AddCol = [&](int ColType, const char *pText, ColorRGBA col) {
 			if(Row.m_NumCols >= (int)NUM_ICONS)
@@ -1442,13 +1433,15 @@ void CRaceStats::RenderMiniStatboard()
 		CurrX = BaseX + Padding;
 		float TextY = CurrentRowY + (RowHeight - FontSize) / 2.0f;
 
-		// Mini Tee cacheado (cero pointer chasing en render loop)
+		// Mini Tee usando m_RenderInfo vivo (nunca guarda handles de textura que pueden quedar invalidos tras RefreshSkins)
 		if(g_Config.m_AcMiniStatboardShowTees)
 		{
-			if(Row.m_HasTee)
+			if(Row.m_HasTee && GameClient()->m_aClients[CID].m_Active)
 			{
+				CTeeRenderInfo TeeInfo = GameClient()->m_aClients[CID].m_RenderInfo;
+				TeeInfo.m_Size = TeeSize;
 				const vec2 TeePos = vec2(CurrX + TeeSize * 0.5f, CurrentRowY + RowHeight * 0.5f);
-				RenderTools()->RenderTee(CAnimState::GetIdle(), &Row.m_TeeInfo, EMOTE_NORMAL, vec2(1.0f, 0.0f), TeePos);
+				RenderTools()->RenderTee(CAnimState::GetIdle(), &TeeInfo, EMOTE_NORMAL, vec2(1.0f, 0.0f), TeePos);
 			}
 			CurrX += TeeSize;
 		}

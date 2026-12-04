@@ -2270,12 +2270,14 @@ void CChat::OnRender()
 		Graphics()->MapScreenToSize(Width, Height);
 	}
 
-	if(m_Mode != MODE_NONE)
+	if(m_Mode != MODE_NONE && !GameClient()->m_Menus.IsActive() && !GameClient()->m_Scoreboard.IsMouseUnlocked())
 	{
+		const CUIRect *pUiScreen = Ui()->Screen();
 		const vec2 WindowSize(std::max(1.0f, (float)Graphics()->WindowWidth()), std::max(1.0f, (float)Graphics()->WindowHeight()));
-		const vec2 UiToChatScale(Width / Ui()->Screen()->w, Height / Ui()->Screen()->h);
-		const vec2 UiMousePos = Ui()->UpdatedMousePos() * vec2(Ui()->Screen()->w, Ui()->Screen()->h) / WindowSize;
-		RenderTools()->RenderCursor(UiMousePos * UiToChatScale, 12.0f);
+		const vec2 UiMousePos = Ui()->UpdatedMousePos() * vec2(pUiScreen->w, pUiScreen->h) / WindowSize;
+		Ui()->MapScreen();
+		RenderTools()->RenderCursor(UiMousePos, 24.0f);
+		Graphics()->MapScreenToSize(Width, Height);
 	}
 }
 

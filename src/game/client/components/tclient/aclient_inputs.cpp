@@ -158,22 +158,16 @@ namespace
 		}
 	}
 
-	// Returns split hook offset in ticks, 0.0f when inputs are disabled, or -1.0f to fall back to MoveOffset
+	// Returns split hook offset in ticks, or 0.0f when inputs are disabled or hook offset is 0
 	static inline float CalculateSplitHookOffset()
 	{
 		if(g_Config.m_AcInputs == AC_INPUTS_FAST || (g_Config.m_AcInputs == AC_INPUTS_OFF && g_Config.m_TcFastInput != 0))
-		{
-			const int Amount = g_Config.m_AcFastInputHookAmount > 0 ? g_Config.m_AcFastInputHookAmount : (g_Config.m_AcFastInputAmount > 0 ? g_Config.m_AcFastInputAmount : g_Config.m_TcFastInputAmount);
-			return Amount <= 0 ? 0.0f : Amount / 20.0f;
-		}
+			return g_Config.m_AcFastInputHookAmount <= 0 ? 0.0f : g_Config.m_AcFastInputHookAmount / 20.0f;
 
 		if(g_Config.m_AcInputs == AC_INPUTS_OFF)
 			return 0.0f;
 
-		if(g_Config.m_AcTickInputHookAmount > 0)
-			return g_Config.m_AcTickInputHookAmount / 100.0f;
-
-		return -1.0f;
+		return g_Config.m_AcTickInputHookAmount <= 0 ? 0.0f : g_Config.m_AcTickInputHookAmount / 100.0f;
 	}
 } // namespace
 

@@ -13,6 +13,9 @@ class CBroadcast : public CComponent
 	char m_aBroadcastText[1024];
 	int m_BroadcastTick;
 	float m_BroadcastRenderOffset;
+	float m_LastBroadcastScale = -1.0f;
+	float m_LastBroadcastX = -1.0f;
+	float m_LastBroadcastY = -1.0f;
 	STextContainerIndex m_TextContainerIndex;
 
 	void RenderServerBroadcast();

@@ -63,20 +63,31 @@ private:
 	char m_aDiscordHandle[64] = "";
 	char m_aDiscordUsername[64] = "";
 	std::string m_DiscordAccessToken;
+	std::string m_DiscordRefreshToken;
 	std::shared_ptr<IHttpRequest> m_pDiscordUserRequest;
 	std::shared_ptr<IHttpRequest> m_pDiscordVoterRequest;
+	std::shared_ptr<IHttpRequest> m_pDiscordRefreshRequest;
 	char m_aPendingLikeSkin[64] = "";
+	bool m_StartupRefreshChecked = false;
+	bool m_PendingStartupAutoSync = false;
+	bool m_StartupRefreshSilent = false;
+	bool m_UploadSilent = false;
 
 	std::thread m_DiscordAuthThread;
 	std::atomic<bool> m_DiscordStopFlag{false};
 	std::mutex m_DiscordMutex;
 	std::string m_ReceivedOAuthToken;
+	std::string m_ReceivedOAuthRefreshToken;
 	std::string m_ReceivedOAuthError;
 	bool m_HasOAuthResult = false;
 
 	void StopDiscordListener();
 	void RunDiscordLoopbackServer();
 	void StartDiscordVerification(const std::string &Token);
+	void StartDiscordTokenRefresh(bool Silent);
+	void SaveDiscordSession() const;
+	void LoadDiscordSession();
+	void ClearDiscordSession() const;
 
 	static void ConUploadConfig(IConsole::IResult *pResult, void *pUserData);
 	static void ConLikeGameSkin(IConsole::IResult *pResult, void *pUserData);
@@ -88,11 +99,12 @@ public:
 	~CAClientConfigSync() override;
 
 	int Sizeof() const override { return sizeof(*this); }
+	void OnInit() override;
 	void OnConsoleInit() override;
 	void OnRender() override;
 
 	void GetCurrentSnapshot(char *pPlayerName, int PlayerNameSize, int &MouseMaxDistance, int &MouseSens, char *pResolution, int ResolutionSize, int &Hz) const;
-	void UploadCurrentConfig(int MouseDpi);
+	void UploadCurrentConfig(int MouseDpi, bool Silent = false);
 
 	EUploadState State() const { return m_UploadState; }
 	bool IsUploading() const { return m_UploadState == UPLOAD_SENDING; }

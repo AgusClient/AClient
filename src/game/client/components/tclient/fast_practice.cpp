@@ -2460,7 +2460,14 @@ void CFastPractice::TickPracticeWorld()
 		}
 
 		if(FastInputTicks > 0 && Tick > FinalTickRegular)
+		{
 			pInputData = &GameClient()->m_Controls.m_aFastInput[LocalConn];
+			if(pDummyChar && g_Config.m_AcInputs != AC_INPUTS_SAIKO &&
+				GameClient()->GetDummyFastInput(LiveDummyInput, pDummyInputData, pDummyChar, LocalConn, DummyConn))
+			{
+				pDummyInputData = &LiveDummyInput;
+			}
+		}
 
 		const bool RegularTick = Tick <= FinalTickRegular;
 		const bool SuppressTransitionTick = Tick == BaseGameTick + 1 && (m_SuppressFireOnNextPredictTick || GameClient()->m_IsDummySwapping);

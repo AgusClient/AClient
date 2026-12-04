@@ -791,7 +791,10 @@ void CPlayers::RenderHook(
 	const int HookedPlayer = HasFastHook ? FastHookedPlayer : pPlayerChar->m_HookedPlayer;
 
 	// don't render hooks to not active character cores
-	if(HookedPlayer != -1 && !GameClient()->m_Snap.m_aCharacters[HookedPlayer].m_Active)
+	const bool HookedPracticeParticipant = GameClient()->m_FastPractice.Active() &&
+					       in_range(HookedPlayer, MAX_CLIENTS - 1) &&
+					       GameClient()->m_FastPractice.IsPracticeParticipant(HookedPlayer);
+	if(HookedPlayer != -1 && !GameClient()->m_Snap.m_aCharacters[HookedPlayer].m_Active && !HookedPracticeParticipant)
 		return;
 
 	if(GameClient()->m_FastPractice.Enabled() && !GameClient()->m_Snap.m_SpecInfo.m_Active &&
@@ -855,7 +858,7 @@ void CPlayers::RenderHook(
 		return;
 
 	float d = distance(Pos, HookPos);
-	vec2 Dir = normalize(Pos - HookPos);
+	vec2 Dir = (d > 0.001f) ? normalize(Pos - HookPos) : (HasFastHook && distance(Pos, FastGrabbedHookPos) > 0.001f ? normalize(Pos - FastGrabbedHookPos) : vec2(1.0f, 0.0f));
 
 	const bool HookGrabbed = HasFastHook ? FastHookGrabbed : (Player.m_HookState == HOOK_GRABBED);
 	if(HookGrabbed && HookedPlayer < 0)

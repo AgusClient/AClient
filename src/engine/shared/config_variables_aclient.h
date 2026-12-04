@@ -108,7 +108,7 @@ MACRO_CONFIG_INT(AcFastInputOthersAmount, ac_fast_input_others_amount, 10, 1, 40
 
 // Split Hook and Move input prediction
 MACRO_CONFIG_INT(AcInputSplitHookMove, ac_input_split_hook_move, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Decouple hook prediction offset from A/D movement offset")
-MACRO_CONFIG_INT(AcFastInputHookAmount, ac_fast_input_hook_amount, 20, 1, 40, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fast input hook prediction offset in ms")
+MACRO_CONFIG_INT(AcFastInputHookAmount, ac_fast_input_hook_amount, 20, 0, 40, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fast input hook prediction offset in ms")
 MACRO_CONFIG_INT(AcTickInputHookAmount, ac_tick_input_hook_amount, 100, 0, 3000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Hook prediction offset for advanced tick modes in 0.01 ticks")
 
 // Best Mode
@@ -177,6 +177,8 @@ MACRO_CONFIG_STR(ClGameskinDownloadUrl, cl_gameskin_download_url, 128, "https://
 MACRO_CONFIG_INT(ClDownloadEntities, cl_download_entities, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Download custom entities on-the-fly")
 MACRO_CONFIG_STR(ClEntitiesDownloadUrl, cl_entities_download_url, 128, "https://raw.githubusercontent.com/AgusClient/entities/main/", CFGFLAG_CLIENT | CFGFLAG_SAVE, "URL used to download custom entities")
 MACRO_CONFIG_STR(AcPresenceUrl, ac_presence_url, 128, "", CFGFLAG_CLIENT, "Presence relay server URL")
+MACRO_CONFIG_INT(AcConfigAutoSyncOnStartup, ac_config_auto_sync_on_startup, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Automatically send player config to website on startup when Discord is linked")
+MACRO_CONFIG_INT(AcConfigSyncDpi, ac_config_sync_dpi, 0, 0, 50000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Saved mouse DPI for player config sync (0 = empty)")
 
 // AClient Authentication & HWID
 MACRO_CONFIG_INT(ClAuthRequired, cl_auth_required, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Requerir inicio de sesion con modal al iniciar (0: apagado, 1: encendido)")

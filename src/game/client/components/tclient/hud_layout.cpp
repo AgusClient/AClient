@@ -43,7 +43,7 @@ static const SModuleMeta gs_aModuleMeta[MODULE_COUNT] = {
 	{"speedometer", "Speedometer", true, true, true, true, 25, 300, 0, 100},
 	{"spectator_count", "Spectator Count", true, true, true, true, 25, 300, 0, 100},
 	{"dummy_actions", "Dummy Actions", true, true, true, true, 25, 300, 0, 100},
-	{"movement_info", "Movement Info", true, true, false, true, 100, 100, 0, 100},
+	{"movement_info", "Movement Info", true, true, true, true, 50, 200, 0, 100},
 	{"game_timer", "Game Timer", true, true, true, true, 25, 300, 0, 100},
 	{"local_time", "Local Time", true, true, true, true, 50, 200, 0, 100},
 	{"frozen_hud", "Frozen HUD", true, true, true, true, 25, 300, 0, 100},
@@ -51,6 +51,11 @@ static const SModuleMeta gs_aModuleMeta[MODULE_COUNT] = {
 	{"keystrokes_keyboard", "Keystrokes Keyboard", true, true, true, false, 25, 300, 100, 100},
 	{"keystrokes_mouse", "Keystrokes Mouse", true, true, true, false, 25, 300, 100, 100},
 	{"music_player", "Music Player", true, true, true, true, 25, 300, 0, 100},
+	{"text_info", "FPS / Pred / MS", true, true, true, true, 50, 250, 0, 100},
+	{"voice_hud", "Voice Chat HUD", true, true, true, true, 50, 200, 0, 100},
+	{"broadcast", "Broadcast", true, true, true, true, 50, 200, 0, 100},
+	{"info_messages", "Killfeed / Finishes", true, true, true, true, 40, 200, 0, 100},
+	{"spectator_hud", "Spectator HUD", true, true, true, true, 50, 200, 0, 100},
 };
 
 static const SModuleLayout gs_aDefaultLayouts[MODULE_COUNT] = {
@@ -69,6 +74,11 @@ static const SModuleLayout gs_aDefaultLayouts[MODULE_COUNT] = {
 	{2.0f, 152.0f, 100, 0, true, false, 0x66000000U, 100},   // MODULE_KEYSTROKES_KEYBOARD
 	{80.0f, 152.0f, 100, 0, true, false, 0x66000000U, 100},  // MODULE_KEYSTROKES_MOUSE
 	{198.0f, 0.0f, 100, 0, true, false, 0x1E59A36BU, 100},   // MODULE_MUSIC_PLAYER
+	{470.0f, 5.0f, 100, 0, true, false, 0x66000000U, 100},   // MODULE_TEXT_INFO
+	{5.0f, 74.0f, 100, 0, true, true, 0x66000000U, 100},     // MODULE_VOICE_HUD
+	{180.0f, 40.0f, 100, 0, true, false, 0x66000000U, 100},  // MODULE_BROADCAST
+	{370.0f, 12.0f, 100, 0, true, false, 0x66000000U, 100},  // MODULE_INFO_MESSAGES
+	{320.0f, 285.0f, 100, 0, true, true, 0x66000000U, 100},  // MODULE_SPECTATOR_HUD
 };
 
 static SModuleLayout gs_aRuntimeLayouts[MODULE_COUNT];
@@ -126,6 +136,12 @@ void SyncModuleToConfig(EModule Module)
 	case MODULE_MUSIC_PLAYER:
 		g_Config.m_BcMusicPlayer = Layout.m_Enabled ? 1 : 0;
 		break;
+	case MODULE_VOICE_HUD:
+		g_Config.m_AcVoiceHud = Layout.m_Enabled ? 1 : 0;
+		break;
+	case MODULE_BROADCAST:
+		g_Config.m_ClShowBroadcasts = Layout.m_Enabled ? 1 : 0;
+		break;
 	default:
 		break;
 	}
@@ -178,8 +194,8 @@ void EstimateModuleBounds(EModule Module, const SModuleLayout &Layout, float Hud
 		OutH = 29.0f * S;
 		break;
 	case MODULE_MOVEMENT_INFO:
-		OutW = 62.0f;
-		OutH = std::max(26.0f, EstimateMovementInfoBoxHeight());
+		OutW = 62.0f * S;
+		OutH = std::max(26.0f, EstimateMovementInfoBoxHeight()) * S;
 		break;
 	case MODULE_GAME_TIMER:
 		OutW = 50.0f * S;
@@ -249,6 +265,29 @@ void EstimateModuleBounds(EModule Module, const SModuleLayout &Layout, float Hud
 		OutH = CompactH;
 		break;
 	}
+	case MODULE_TEXT_INFO:
+	{
+		const int Rows = std::max(1, (g_Config.m_ClShowfps ? 1 : 0) + (g_Config.m_ClShowpred ? 1 : 0) + (g_Config.m_AcShowFrametime ? 1 : 0));
+		OutW = 36.0f * S;
+		OutH = (12.0f + (Rows - 1) * 15.0f) * S;
+		break;
+	}
+	case MODULE_VOICE_HUD:
+		OutW = 74.0f * S;
+		OutH = 22.0f * S;
+		break;
+	case MODULE_BROADCAST:
+		OutW = 140.0f * S;
+		OutH = 16.0f * S;
+		break;
+	case MODULE_INFO_MESSAGES:
+		OutW = 120.0f * S;
+		OutH = 22.0f * S;
+		break;
+	case MODULE_SPECTATOR_HUD:
+		OutW = 180.0f * S;
+		OutH = 15.0f * S;
+		break;
 	default:
 		OutW = 40.0f * S;
 		OutH = 20.0f * S;
@@ -488,6 +527,14 @@ SModuleLayout Get(EModule Module, float HudWidth, float HudHeight)
 	{
 		Layout.m_Enabled = Layout.m_Enabled && (g_Config.m_BcMusicPlayer != 0);
 	}
+	else if(Module == MODULE_VOICE_HUD)
+	{
+		Layout.m_Enabled = Layout.m_Enabled && (g_Config.m_AcVoiceHud != 0);
+	}
+	else if(Module == MODULE_BROADCAST)
+	{
+		Layout.m_Enabled = Layout.m_Enabled && (g_Config.m_ClShowBroadcasts != 0);
+	}
 
 	Layout.m_Scale = Meta.m_ScaleSupported ? std::clamp(Layout.m_Scale, Meta.m_MinScale, Meta.m_MaxScale) : 100;
 	Layout.m_Alpha = Meta.m_AlphaSupported ? std::clamp(Layout.m_Alpha, Meta.m_MinAlpha, Meta.m_MaxAlpha) : 100;
@@ -554,9 +601,8 @@ SModuleLayout Get(EModule Module, float HudWidth, float HudHeight)
 		}
 		case MODULE_MOVEMENT_INFO:
 		{
-			const float MoveH = EstimateMovementInfoBoxHeight();
-			Layout.m_X = std::max(0.0f, HudWidth - 62.0f);
-			Layout.m_Y = 285.0f - std::max(26.0f, MoveH) - 4.0f - (g_Config.m_ClShowhudScore ? 56.0f : 0.0f);
+			Layout.m_X = std::max(0.0f, HudWidth - EstW);
+			Layout.m_Y = 285.0f - EstH - 4.0f - (g_Config.m_ClShowhudScore ? 56.0f : 0.0f);
 			break;
 		}
 		case MODULE_GAME_TIMER:
@@ -607,6 +653,32 @@ SModuleLayout Get(EModule Module, float HudWidth, float HudHeight)
 			}
 			Layout.m_Y = 0.0f;
 			break;
+		case MODULE_TEXT_INFO:
+			Layout.m_X = std::max(0.0f, HudWidth - 10.0f - EstW);
+			Layout.m_Y = 5.0f;
+			break;
+		case MODULE_VOICE_HUD:
+			Layout.m_X = 5.0f;
+			Layout.m_Y = 74.0f;
+			break;
+		case MODULE_BROADCAST:
+			Layout.m_X = std::max(0.0f, (HudWidth - EstW) * 0.5f);
+			Layout.m_Y = 40.0f;
+			break;
+		case MODULE_INFO_MESSAGES:
+		{
+			const int ShowRows = (g_Config.m_ClShowfps ? 1 : 0) + (g_Config.m_ClShowpred ? 1 : 0) + (g_Config.m_AcShowFrametime ? 1 : 0);
+			Layout.m_X = std::max(0.0f, HudWidth - 1.67f * S - EstW);
+			Layout.m_Y = (5.0f + ShowRows * 16.67f) / S;
+			break;
+		}
+		case MODULE_SPECTATOR_HUD:
+		{
+			const float AdjustedHeight = HudHeight - (g_Config.m_TcStatusBar ? (float)g_Config.m_TcStatusBarHeight : 0.0f);
+			Layout.m_X = std::max(0.0f, HudWidth - EstW);
+			Layout.m_Y = std::max(0.0f, AdjustedHeight - EstH);
+			break;
+		}
 		}
 	}
 	else
@@ -721,6 +793,10 @@ bool IsEnabled(EModule Module)
 		return gs_aRuntimeLayouts[Module].m_Enabled && (g_Config.m_AcKeystrokesMouse != 0);
 	case MODULE_MUSIC_PLAYER:
 		return gs_aRuntimeLayouts[Module].m_Enabled && (g_Config.m_BcMusicPlayer != 0);
+	case MODULE_VOICE_HUD:
+		return gs_aRuntimeLayouts[Module].m_Enabled && (g_Config.m_AcVoiceHud != 0);
+	case MODULE_BROADCAST:
+		return gs_aRuntimeLayouts[Module].m_Enabled && (g_Config.m_ClShowBroadcasts != 0);
 	default:
 		return gs_aRuntimeLayouts[Module].m_Enabled;
 	}

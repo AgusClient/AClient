@@ -192,7 +192,6 @@ public:
 		float m_NameWidth;
 		int m_NumCols;
 		SCachedStatCol m_aCols[NUM_ICONS];
-		CTeeRenderInfo m_TeeInfo;
 		bool m_HasTee = false;
 	};
 

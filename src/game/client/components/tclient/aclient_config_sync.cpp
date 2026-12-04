@@ -6,6 +6,7 @@
 #include <engine/graphics.h>
 #include <engine/shared/config.h>
 #include <engine/shared/json.h>
+#include <engine/storage.h>
 #include <game/client/gameclient.h>
 
 #if defined(_WIN32) || defined(CONF_FAMILY_WINDOWS)
@@ -92,8 +93,9 @@ static const char *const gs_pDiscordCallbackHtml =
 	"const h=new URLSearchParams((location.hash||'').replace(/^#/,''));"
 	"const q=new URLSearchParams((location.search||'').replace(/^\\?/,''));"
 	"const tok=h.get('access_token');"
+	"const ref=h.get('refresh_token')||'';"
 	"const err=h.get('error_description')||h.get('error')||q.get('error_description')||q.get('error');"
-	"if(tok){await fetch('/token',{method:'POST',body:tok});"
+	"if(tok){await fetch('/token',{method:'POST',body:ref?(tok+'\\n'+ref):tok});"
 	"document.getElementById('t').textContent='Discord conectado en AClient';"
 	"document.getElementById('s').textContent='Ya podes cerrar esta pestana y volver al juego.';}"
 	"else{await fetch('/error',{method:'POST',body:err||'No se recibio token de Discord'});"
@@ -105,6 +107,8 @@ static const char *const gs_pHttpOkPlain =
 	"HTTP/1.1 200 OK\r\n"
 	"Content-Type: text/plain; charset=utf-8\r\n"
 	"Connection: close\r\n\r\nOK";
+
+static constexpr const char *DISCORD_SESSION_FILE = "aclient_discord_session.dat";
 
 CAClientConfigSync::CAClientConfigSync() = default;
 
@@ -136,11 +140,21 @@ CAClientConfigSync::~CAClientConfigSync()
 		m_pDiscordVoterRequest->Abort();
 		m_pDiscordVoterRequest = nullptr;
 	}
+	if(m_pDiscordRefreshRequest)
+	{
+		m_pDiscordRefreshRequest->Abort();
+		m_pDiscordRefreshRequest = nullptr;
+	}
+}
+
+void CAClientConfigSync::OnInit()
+{
+	LoadDiscordSession();
 }
 
 void CAClientConfigSync::OnConsoleInit()
 {
-	Console()->Register("ac_upload_config", "i[dpi]", CFGFLAG_CLIENT, ConUploadConfig, this, "Guardar configuracion actual en la BD de AClient (solo Discord)");
+	Console()->Register("ac_upload_config", "?i[dpi]", CFGFLAG_CLIENT, ConUploadConfig, this, "Guardar configuracion actual en la BD de AClient (solo Discord, DPI opcional)");
 	Console()->Register("ac_like_gameskin", "s[gameskin]", CFGFLAG_CLIENT, ConLikeGameSkin, this, "Dar o quitar Me gusta a un gameskin con Discord (usa '.' para el actual)");
 	Console()->Register("ac_discord_login", "", CFGFLAG_CLIENT, ConDiscordLogin, this, "Iniciar sesion con Discord en AClient");
 	Console()->Register("ac_discord_logout", "", CFGFLAG_CLIENT, ConDiscordLogout, this, "Cerrar sesion de Discord en AClient");
@@ -149,7 +163,8 @@ void CAClientConfigSync::OnConsoleInit()
 void CAClientConfigSync::ConUploadConfig(IConsole::IResult *pResult, void *pUserData)
 {
 	auto *pSelf = static_cast<CAClientConfigSync *>(pUserData);
-	pSelf->UploadCurrentConfig(pResult->GetInteger(0));
+	const int Dpi = (pResult->NumArguments() > 0) ? pResult->GetInteger(0) : g_Config.m_AcConfigSyncDpi;
+	pSelf->UploadCurrentConfig(Dpi);
 }
 
 void CAClientConfigSync::ConLikeGameSkin(IConsole::IResult *pResult, void *pUserData)
@@ -302,11 +317,22 @@ void CAClientConfigSync::RunDiscordLoopbackServer()
 			send(ClientSock, gs_pHttpOkPlain, str_length(gs_pHttpOkPlain), 0);
 			if(!Body.empty())
 			{
-				std::lock_guard<std::mutex> Lock(m_DiscordMutex);
-				m_ReceivedOAuthToken = Body;
-				m_ReceivedOAuthError.clear();
-				m_HasOAuthResult = true;
-				GotFinal = true;
+				const size_t Sep = Body.find('\n');
+				std::string AccessTok = (Sep == std::string::npos) ? Body : Body.substr(0, Sep);
+				std::string RefreshTok = (Sep == std::string::npos) ? std::string() : Body.substr(Sep + 1);
+				while(!AccessTok.empty() && (AccessTok.back() == '\r' || AccessTok.back() == ' '))
+					AccessTok.pop_back();
+				while(!RefreshTok.empty() && (RefreshTok.back() == '\r' || RefreshTok.back() == '\n' || RefreshTok.back() == ' '))
+					RefreshTok.pop_back();
+				if(!AccessTok.empty())
+				{
+					std::lock_guard<std::mutex> Lock(m_DiscordMutex);
+					m_ReceivedOAuthToken = std::move(AccessTok);
+					m_ReceivedOAuthRefreshToken = std::move(RefreshTok);
+					m_ReceivedOAuthError.clear();
+					m_HasOAuthResult = true;
+					GotFinal = true;
+				}
 			}
 		}
 		else if(Req.rfind("POST /error", 0) == 0 && HeaderEnd != std::string::npos)
@@ -359,13 +385,22 @@ void CAClientConfigSync::StartDiscordLogin(const char *pPendingLikeSkin)
 		m_pDiscordVoterRequest->Abort();
 		m_pDiscordVoterRequest = nullptr;
 	}
+	if(m_pDiscordRefreshRequest)
+	{
+		m_pDiscordRefreshRequest->Abort();
+		m_pDiscordRefreshRequest = nullptr;
+	}
 
 	{
 		std::lock_guard<std::mutex> Lock(m_DiscordMutex);
 		m_ReceivedOAuthToken.clear();
+		m_ReceivedOAuthRefreshToken.clear();
 		m_ReceivedOAuthError.clear();
 		m_HasOAuthResult = false;
 	}
+
+	m_StartupRefreshSilent = false;
+	m_PendingStartupAutoSync = false;
 
 	if(pPendingLikeSkin && pPendingLikeSkin[0] != '\0')
 		str_copy(m_aPendingLikeSkin, pPendingLikeSkin, sizeof(m_aPendingLikeSkin));
@@ -395,19 +430,104 @@ void CAClientConfigSync::CancelDiscordLogin()
 		m_DiscordState = DISCORD_NONE;
 		m_aDiscordStatusMessage[0] = '\0';
 		m_aPendingLikeSkin[0] = '\0';
+		m_StartupRefreshSilent = false;
+		m_PendingStartupAutoSync = false;
 	}
 }
 
 void CAClientConfigSync::LogoutDiscord()
 {
 	StopDiscordListener();
+	if(m_pDiscordUserRequest)
+	{
+		m_pDiscordUserRequest->Abort();
+		m_pDiscordUserRequest = nullptr;
+	}
+	if(m_pDiscordVoterRequest)
+	{
+		m_pDiscordVoterRequest->Abort();
+		m_pDiscordVoterRequest = nullptr;
+	}
+	if(m_pDiscordRefreshRequest)
+	{
+		m_pDiscordRefreshRequest->Abort();
+		m_pDiscordRefreshRequest = nullptr;
+	}
 	m_DiscordState = DISCORD_NONE;
 	m_DiscordAccessToken.clear();
+	m_DiscordRefreshToken.clear();
 	m_aDiscordHandle[0] = '\0';
 	m_aDiscordUsername[0] = '\0';
 	m_aDiscordStatusMessage[0] = '\0';
 	m_aPendingLikeSkin[0] = '\0';
+	m_PendingStartupAutoSync = false;
+	m_StartupRefreshSilent = false;
 	m_SessionLikedGameSkins.clear();
+	ClearDiscordSession();
+}
+
+void CAClientConfigSync::SaveDiscordSession() const
+{
+	if(m_DiscordRefreshToken.empty() || !Storage())
+		return;
+	IOHANDLE File = Storage()->OpenFile(DISCORD_SESSION_FILE, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+	if(!File)
+		return;
+	io_write(File, m_DiscordRefreshToken.data(), (unsigned)m_DiscordRefreshToken.size());
+	io_close(File);
+}
+
+void CAClientConfigSync::LoadDiscordSession()
+{
+	m_DiscordRefreshToken.clear();
+	if(!Storage())
+		return;
+	char *pData = Storage()->ReadFileStr(DISCORD_SESSION_FILE, IStorage::TYPE_SAVE);
+	if(!pData)
+		return;
+	char aTrimmed[1024];
+	TrimWhitespace(pData, aTrimmed, sizeof(aTrimmed));
+	free(pData);
+	if(aTrimmed[0] != '\0')
+		m_DiscordRefreshToken = aTrimmed;
+}
+
+void CAClientConfigSync::ClearDiscordSession() const
+{
+	if(Storage())
+		Storage()->RemoveFile(DISCORD_SESSION_FILE, IStorage::TYPE_SAVE);
+}
+
+void CAClientConfigSync::StartDiscordTokenRefresh(bool Silent)
+{
+	if(m_DiscordRefreshToken.empty())
+		return;
+	if(m_pDiscordRefreshRequest)
+	{
+		m_pDiscordRefreshRequest->Abort();
+		m_pDiscordRefreshRequest = nullptr;
+	}
+
+	m_StartupRefreshSilent = Silent;
+	if(!Silent)
+	{
+		m_DiscordState = DISCORD_VERIFYING;
+		str_copy(m_aDiscordStatusMessage, "Restaurando sesion de Discord...", sizeof(m_aDiscordStatusMessage));
+	}
+
+	char aEscRefresh[1024];
+	EscapeJson(aEscRefresh, sizeof(aEscRefresh), m_DiscordRefreshToken.c_str());
+
+	char aPayload[1152];
+	str_format(aPayload, sizeof(aPayload), "{\"refresh_token\":\"%s\"}", aEscRefresh);
+
+	char aUrl[512];
+	str_format(aUrl, sizeof(aUrl), "%s/auth/v1/token?grant_type=refresh_token", GetSupabaseBaseUrl());
+
+	m_pDiscordRefreshRequest = HttpPostJson(aUrl, aPayload);
+	AClientBackend::ConfigureSupabaseRequest(m_pDiscordRefreshRequest, CTimeout{8000, 8000, 500, 8}, 64 * 1024);
+	m_pDiscordRefreshRequest->FailOnErrorStatus(false);
+	Http()->Run(m_pDiscordRefreshRequest);
 }
 
 void CAClientConfigSync::StartDiscordVerification(const std::string &Token)
@@ -460,7 +580,7 @@ void CAClientConfigSync::GetCurrentSnapshot(char *pPlayerName, int PlayerNameSiz
 		Hz = 0;
 }
 
-void CAClientConfigSync::UploadCurrentConfig(int MouseDpi)
+void CAClientConfigSync::UploadCurrentConfig(int MouseDpi, bool Silent)
 {
 	if(m_pUploadRequest)
 	{
@@ -468,11 +588,16 @@ void CAClientConfigSync::UploadCurrentConfig(int MouseDpi)
 		m_pUploadRequest = nullptr;
 	}
 
+	m_UploadSilent = Silent;
+
 	if(!HasDiscordSession())
 	{
-		m_UploadState = UPLOAD_ERROR;
-		str_copy(m_aStatusMessage, "Debes iniciar sesion con Discord primero.", sizeof(m_aStatusMessage));
-		Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "aclient_config", m_aStatusMessage);
+		if(!Silent)
+		{
+			m_UploadState = UPLOAD_ERROR;
+			str_copy(m_aStatusMessage, "Debes iniciar sesion con Discord primero.", sizeof(m_aStatusMessage));
+			Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "aclient_config", m_aStatusMessage);
+		}
 		return;
 	}
 
@@ -485,32 +610,47 @@ void CAClientConfigSync::UploadCurrentConfig(int MouseDpi)
 
 	if(aPlayerName[0] == '\0')
 	{
-		m_UploadState = UPLOAD_ERROR;
-		str_copy(m_aStatusMessage, "Configura un nombre de jugador principal primero.", sizeof(m_aStatusMessage));
-		Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "aclient_config", m_aStatusMessage);
+		if(!Silent)
+		{
+			m_UploadState = UPLOAD_ERROR;
+			str_copy(m_aStatusMessage, "Configura un nombre de jugador principal primero.", sizeof(m_aStatusMessage));
+			Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "aclient_config", m_aStatusMessage);
+		}
 		return;
 	}
 
-	if(MouseDpi < 50 || MouseDpi > 50000)
+	if(MouseDpi > 0 && (MouseDpi < 50 || MouseDpi > 50000))
 	{
-		m_UploadState = UPLOAD_ERROR;
-		str_copy(m_aStatusMessage, "Ingresa el DPI de tu mouse (ej: 800, 1600).", sizeof(m_aStatusMessage));
-		Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "aclient_config", m_aStatusMessage);
+		if(!Silent)
+		{
+			m_UploadState = UPLOAD_ERROR;
+			str_copy(m_aStatusMessage, "Ingresa un DPI valido (50 a 50000) o dejalo vacio.", sizeof(m_aStatusMessage));
+			Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "aclient_config", m_aStatusMessage);
+		}
 		return;
 	}
 
-	m_UploadState = UPLOAD_SENDING;
-	str_copy(m_aStatusMessage, "Enviando configuracion a la BD...", sizeof(m_aStatusMessage));
+	if(!Silent)
+	{
+		m_UploadState = UPLOAD_SENDING;
+		str_copy(m_aStatusMessage, "Enviando configuracion a la BD...", sizeof(m_aStatusMessage));
+	}
 
 	char aEscPlayer[128];
 	char aEscResolution[64];
 	EscapeJson(aEscPlayer, sizeof(aEscPlayer), aPlayerName);
 	EscapeJson(aEscResolution, sizeof(aEscResolution), aResolution);
 
+	char aDpiJson[24];
+	if(MouseDpi > 0)
+		str_format(aDpiJson, sizeof(aDpiJson), "%d", MouseDpi);
+	else
+		str_copy(aDpiJson, "null", sizeof(aDpiJson));
+
 	char aPayload[512];
 	str_format(aPayload, sizeof(aPayload),
-		"{\"p_player_name\":\"%s\",\"p_password\":null,\"p_mouse_max_distance\":%d,\"p_mouse_sens\":%d,\"p_mouse_dpi\":%d,\"p_resolution\":\"%s\",\"p_hz\":%d}",
-		aEscPlayer, MouseMaxDistance, MouseSens, MouseDpi, aEscResolution, Hz);
+		"{\"p_player_name\":\"%s\",\"p_password\":null,\"p_mouse_max_distance\":%d,\"p_mouse_sens\":%d,\"p_mouse_dpi\":%s,\"p_resolution\":\"%s\",\"p_hz\":%d}",
+		aEscPlayer, MouseMaxDistance, MouseSens, aDpiJson, aEscResolution, Hz);
 
 	char aUrl[512];
 	str_format(aUrl, sizeof(aUrl), "%s/rest/v1/rpc/upsert_player_config", GetSupabaseBaseUrl());
@@ -606,11 +746,70 @@ void CAClientConfigSync::ToggleGameSkinLikeWithDiscord(const char *pGameSkinName
 
 void CAClientConfigSync::OnRender()
 {
+	if(!m_StartupRefreshChecked && Graphics()->ScreenWidth() > 0)
+	{
+		m_StartupRefreshChecked = true;
+		if(!m_DiscordRefreshToken.empty())
+		{
+			m_PendingStartupAutoSync = (g_Config.m_AcConfigAutoSyncOnStartup != 0);
+			StartDiscordTokenRefresh(true);
+		}
+	}
+
+	// Procesar refresh de sesion de Discord al iniciar
+	if(m_pDiscordRefreshRequest && m_pDiscordRefreshRequest->Done())
+	{
+		bool Ok = false;
+		if(m_pDiscordRefreshRequest->State() == EHttpState::DONE && m_pDiscordRefreshRequest->StatusCode() >= 200 && m_pDiscordRefreshRequest->StatusCode() < 300)
+		{
+			json_value *pJson = m_pDiscordRefreshRequest->ResultJson();
+			if(pJson && pJson->type == json_object)
+			{
+				const json_value *pAcc = json_object_get(pJson, "access_token");
+				const json_value *pRef = json_object_get(pJson, "refresh_token");
+				if(pRef && pRef->type == json_string && json_string_get(pRef)[0] != '\0')
+				{
+					m_DiscordRefreshToken = json_string_get(pRef);
+					SaveDiscordSession();
+				}
+				if(pAcc && pAcc->type == json_string && json_string_get(pAcc)[0] != '\0')
+				{
+					Ok = true;
+					const bool KeepSilent = m_StartupRefreshSilent;
+					StartDiscordVerification(json_string_get(pAcc));
+					m_StartupRefreshSilent = KeepSilent;
+					if(KeepSilent)
+						m_aDiscordStatusMessage[0] = '\0';
+				}
+				json_value_free(pJson);
+			}
+		}
+		if(!Ok)
+		{
+			m_PendingStartupAutoSync = false;
+			if(m_StartupRefreshSilent)
+			{
+				ClearDiscordSession();
+				m_DiscordRefreshToken.clear();
+				m_DiscordState = DISCORD_NONE;
+				m_aDiscordStatusMessage[0] = '\0';
+			}
+			else
+			{
+				m_DiscordState = DISCORD_ERROR;
+				str_copy(m_aDiscordStatusMessage, "Sesion de Discord expirada. Inicia sesion nuevamente.", sizeof(m_aDiscordStatusMessage));
+			}
+			m_StartupRefreshSilent = false;
+		}
+		m_pDiscordRefreshRequest = nullptr;
+	}
+
 	// Revisar si llego el callback de Discord del thread loopback
 	if(m_DiscordState == DISCORD_WAITING_BROWSER)
 	{
 		bool HasRes = false;
 		std::string Token;
+		std::string RefreshToken;
 		std::string Err;
 		{
 			std::lock_guard<std::mutex> Lock(m_DiscordMutex);
@@ -618,6 +817,7 @@ void CAClientConfigSync::OnRender()
 			{
 				HasRes = true;
 				Token = m_ReceivedOAuthToken;
+				RefreshToken = m_ReceivedOAuthRefreshToken;
 				Err = m_ReceivedOAuthError;
 				m_HasOAuthResult = false;
 			}
@@ -628,6 +828,11 @@ void CAClientConfigSync::OnRender()
 			StopDiscordListener();
 			if(!Token.empty())
 			{
+				if(!RefreshToken.empty())
+				{
+					m_DiscordRefreshToken = std::move(RefreshToken);
+					SaveDiscordSession();
+				}
 				StartDiscordVerification(Token);
 			}
 			else
@@ -684,6 +889,7 @@ void CAClientConfigSync::OnRender()
 				if(IsOk)
 				{
 					m_DiscordState = DISCORD_READY;
+					m_StartupRefreshSilent = false;
 					const json_value *pUser = json_object_get(pJson, "username");
 					if(pUser && pUser->type == json_string && json_string_get(pUser)[0] != '\0')
 						str_copy(m_aDiscordUsername, json_string_get(pUser), sizeof(m_aDiscordUsername));
@@ -692,6 +898,7 @@ void CAClientConfigSync::OnRender()
 					else
 						str_copy(m_aDiscordUsername, "Discord", sizeof(m_aDiscordUsername));
 					str_format(m_aDiscordStatusMessage, sizeof(m_aDiscordStatusMessage), "Discord conectado: %s", m_aDiscordUsername);
+					SaveDiscordSession();
 
 					if(m_aPendingLikeSkin[0] != '\0')
 					{
@@ -700,33 +907,74 @@ void CAClientConfigSync::OnRender()
 						m_aPendingLikeSkin[0] = '\0';
 						ToggleGameSkinLikeWithDiscord(aSkin);
 					}
+
+					if(m_PendingStartupAutoSync)
+					{
+						m_PendingStartupAutoSync = false;
+						if(g_Config.m_AcConfigAutoSyncOnStartup != 0)
+							UploadCurrentConfig(g_Config.m_AcConfigSyncDpi, true);
+					}
 				}
 				else
 				{
-					m_DiscordState = DISCORD_ERROR;
-					const json_value *pErr = json_object_get(pJson, "error");
-					const json_value *pMsg = json_object_get(pJson, "message");
-					if(pErr && pErr->type == json_string)
-						str_copy(m_aDiscordStatusMessage, json_string_get(pErr), sizeof(m_aDiscordStatusMessage));
-					else if(pMsg && pMsg->type == json_string)
-						str_copy(m_aDiscordStatusMessage, json_string_get(pMsg), sizeof(m_aDiscordStatusMessage));
+					m_PendingStartupAutoSync = false;
+					if(m_StartupRefreshSilent)
+					{
+						m_StartupRefreshSilent = false;
+						ClearDiscordSession();
+						m_DiscordRefreshToken.clear();
+						m_DiscordAccessToken.clear();
+						m_DiscordState = DISCORD_NONE;
+						m_aDiscordStatusMessage[0] = '\0';
+					}
 					else
-						str_format(m_aDiscordStatusMessage, sizeof(m_aDiscordStatusMessage), "Error verificando Discord (HTTP %d).", StatusCode);
+					{
+						m_DiscordState = DISCORD_ERROR;
+						const json_value *pErr = json_object_get(pJson, "error");
+						const json_value *pMsg = json_object_get(pJson, "message");
+						if(pErr && pErr->type == json_string)
+							str_copy(m_aDiscordStatusMessage, json_string_get(pErr), sizeof(m_aDiscordStatusMessage));
+						else if(pMsg && pMsg->type == json_string)
+							str_copy(m_aDiscordStatusMessage, json_string_get(pMsg), sizeof(m_aDiscordStatusMessage));
+						else
+							str_format(m_aDiscordStatusMessage, sizeof(m_aDiscordStatusMessage), "Error verificando Discord (HTTP %d).", StatusCode);
+					}
 				}
 				json_value_free(pJson);
 			}
 			else
 			{
-				m_DiscordState = DISCORD_ERROR;
-				str_format(m_aDiscordStatusMessage, sizeof(m_aDiscordStatusMessage), "Respuesta invalida de Discord (HTTP %d).", StatusCode);
+				m_PendingStartupAutoSync = false;
+				if(m_StartupRefreshSilent)
+				{
+					m_StartupRefreshSilent = false;
+					m_DiscordState = DISCORD_NONE;
+					m_aDiscordStatusMessage[0] = '\0';
+				}
+				else
+				{
+					m_DiscordState = DISCORD_ERROR;
+					str_format(m_aDiscordStatusMessage, sizeof(m_aDiscordStatusMessage), "Respuesta invalida de Discord (HTTP %d).", StatusCode);
+				}
 			}
 		}
 		else
 		{
-			m_DiscordState = DISCORD_ERROR;
-			str_copy(m_aDiscordStatusMessage, "No se pudo conectar con Supabase.", sizeof(m_aDiscordStatusMessage));
+			m_PendingStartupAutoSync = false;
+			if(m_StartupRefreshSilent)
+			{
+				m_StartupRefreshSilent = false;
+				m_DiscordState = DISCORD_NONE;
+				m_aDiscordStatusMessage[0] = '\0';
+			}
+			else
+			{
+				m_DiscordState = DISCORD_ERROR;
+				str_copy(m_aDiscordStatusMessage, "No se pudo conectar con Supabase.", sizeof(m_aDiscordStatusMessage));
+			}
 		}
-		Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "aclient_discord", m_aDiscordStatusMessage);
+		if(m_aDiscordStatusMessage[0] != '\0')
+			Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "aclient_discord", m_aDiscordStatusMessage);
 		m_pDiscordVoterRequest = nullptr;
 	}
 
@@ -744,12 +992,14 @@ void CAClientConfigSync::OnRender()
 				{
 					m_UploadState = UPLOAD_SUCCESS;
 					const json_value *pMsg = json_object_get(pJson, "message");
-					if(pMsg && pMsg->type == json_string && json_string_get(pMsg)[0] != '\0')
+					if(m_UploadSilent)
+						str_copy(m_aStatusMessage, "Configuracion sincronizada automaticamente al iniciar.", sizeof(m_aStatusMessage));
+					else if(pMsg && pMsg->type == json_string && json_string_get(pMsg)[0] != '\0')
 						str_copy(m_aStatusMessage, json_string_get(pMsg), sizeof(m_aStatusMessage));
 					else
 						str_copy(m_aStatusMessage, "Configuracion guardada correctamente.", sizeof(m_aStatusMessage));
 				}
-				else
+				else if(!m_UploadSilent)
 				{
 					m_UploadState = UPLOAD_ERROR;
 					const json_value *pErr = json_object_get(pJson, "error");
@@ -761,21 +1011,36 @@ void CAClientConfigSync::OnRender()
 					else
 						str_format(m_aStatusMessage, sizeof(m_aStatusMessage), "Error del servidor (HTTP %d).", StatusCode);
 				}
+				else
+				{
+					m_UploadState = UPLOAD_IDLE;
+					Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "aclient_config", "Auto-sync al iniciar no pudo actualizar la config.");
+				}
 				json_value_free(pJson);
 			}
-			else
+			else if(!m_UploadSilent)
 			{
 				m_UploadState = UPLOAD_ERROR;
 				str_format(m_aStatusMessage, sizeof(m_aStatusMessage), "Respuesta invalida del servidor (HTTP %d).", StatusCode);
 			}
+			else
+			{
+				m_UploadState = UPLOAD_IDLE;
+			}
 		}
-		else
+		else if(!m_UploadSilent)
 		{
 			m_UploadState = UPLOAD_ERROR;
 			str_copy(m_aStatusMessage, "No se pudo conectar con Supabase.", sizeof(m_aStatusMessage));
 		}
+		else
+		{
+			m_UploadState = UPLOAD_IDLE;
+		}
 
-		Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "aclient_config", m_aStatusMessage);
+		if(!m_UploadSilent || m_UploadState == UPLOAD_SUCCESS)
+			Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD, "aclient_config", m_aStatusMessage);
+		m_UploadSilent = false;
 		m_pUploadRequest = nullptr;
 	}
 

@@ -4784,9 +4784,12 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 			}
 		}
 	}
+	CUIRect UiBelowTimer{};
+	bool HasUiBelowTimer = false;
 	if(LyricsEnabled && ShowLyricsTimer)
 	{
-		const CUIRect UiBelowTimer = HudToUiRect(BelowTimerHud, UiScreen, Width, Height);
+		UiBelowTimer = HudToUiRect(BelowTimerHud, UiScreen, Width, Height);
+		HasUiBelowTimer = true;
 		const float BelowFontUi = LyricsBelowTimerFont(Scale, TextScale) * UiFontScale;
 		const float HeightT = std::clamp(LyricsTimerFooterH / std::max(0.001f, LyricsBelowTimerBlockHeight(Scale, TextScale)), 0.0f, 1.0f);
 		ColorRGBA BelowColor = ColorRGBA(1.0f, 1.0f, 1.0f, 0.92f * HeightT);
@@ -4828,7 +4831,15 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 	static bool s_EscShareDropdownOpen = false;
 	static bool s_ShareMouseWasDown = false;
 	static bool s_DraggingShareVolume = false;
+	constexpr float CursorSize = 24.0f;
+	auto CursorOverlapsUiRect = [&](const CUIRect &Rect, float Margin = 0.0f) -> bool {
+		return UiMousePos.x + CursorSize >= Rect.x - Margin &&
+		       UiMousePos.x <= Rect.x + Rect.w + Margin &&
+		       UiMousePos.y + CursorSize >= Rect.y - Margin &&
+		       UiMousePos.y <= Rect.y + Rect.h + Margin;
+	};
 	bool ShareOverlayHovered = false;
+	bool ShareOverlayCursorOverlap = false;
 	if(!EscGamePageActive)
 	{
 		s_EscShareDropdownOpen = false;
@@ -4868,6 +4879,8 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 			CUIRect InvBox(std::clamp(StripCenterX - BoxW * 0.5f, 6.0f, std::max(6.0f, UiScreen.w - BoxW - 6.0f)), StripTopY, BoxW, BoxH);
 			if(IsPointInsideRect(InvBox, UiMousePos, 2.0f))
 				ShareOverlayHovered = true;
+			if(CursorOverlapsUiRect(InvBox, 2.0f))
+				ShareOverlayCursorOverlap = true;
 
 			InvBox.Draw(ColorRGBA(0.08f, 0.16f, 0.28f, 0.94f), IGraphics::CORNER_ALL, 6.0f);
 			CUIRect Inner = InvBox;
@@ -4900,6 +4913,8 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 			const bool BarHovered = IsPointInsideRect(Bar, UiMousePos, 2.0f);
 			if(BarHovered || s_DraggingShareVolume)
 				ShareOverlayHovered = true;
+			if(CursorOverlapsUiRect(Bar, 2.0f))
+				ShareOverlayCursorOverlap = true;
 
 			if(BarHovered && !PlayerHovered)
 			{
@@ -5033,6 +5048,8 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 			CUIRect Bar(std::clamp(StripCenterX - BoxW * 0.5f, 6.0f, std::max(6.0f, UiScreen.w - BoxW - 6.0f)), StripTopY, BoxW, BoxH);
 			if(IsPointInsideRect(Bar, UiMousePos, 2.0f))
 				ShareOverlayHovered = true;
+			if(CursorOverlapsUiRect(Bar, 2.0f))
+				ShareOverlayCursorOverlap = true;
 
 			Bar.Draw(ColorRGBA(0.08f, 0.14f, 0.22f, 0.90f), IGraphics::CORNER_ALL, 5.0f);
 			CUIRect Inner = Bar;
@@ -5064,6 +5081,8 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 			const float BtnW = std::min(std::max(UiViewRect.w * 0.72f, 142.0f), 190.0f);
 			const float BtnH = 20.0f;
 			CUIRect ShareBtn(std::clamp(StripCenterX - BtnW * 0.5f, 6.0f, std::max(6.0f, UiScreen.w - BtnW - 6.0f)), StripTopY, BtnW, BtnH);
+			if(CursorOverlapsUiRect(ShareBtn, 2.0f))
+				ShareOverlayCursorOverlap = true;
 			if(DrawPillBtn(ShareBtn, s_EscShareDropdownOpen ? Localize("Cerrar lista") : Localize("Compartir musica"), s_EscShareDropdownOpen ? ColorRGBA(0.16f, 0.36f, 0.54f, 0.92f) : ColorRGBA(0.10f, 0.18f, 0.28f, 0.88f), 10.5f))
 				s_EscShareDropdownOpen = !s_EscShareDropdownOpen;
 
@@ -5089,6 +5108,8 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 				CUIRect DropBox(std::clamp(StripCenterX - DropW * 0.5f, 6.0f, std::max(6.0f, UiScreen.w - DropW - 6.0f)), ShareBtn.y + ShareBtn.h + 3.0f, DropW, DropH);
 				if(IsPointInsideRect(DropBox, UiMousePos, 2.0f))
 					ShareOverlayHovered = true;
+				if(CursorOverlapsUiRect(DropBox, 2.0f))
+					ShareOverlayCursorOverlap = true;
 
 				DropBox.Draw(ColorRGBA(0.06f, 0.09f, 0.14f, 0.96f), IGraphics::CORNER_ALL, 6.0f);
 				CUIRect DropInner = DropBox;
@@ -5126,9 +5147,12 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 		}
 	}
 
-	if(AllowInteraction && !GameClient()->m_HudEditor.IsActive() && (IsPointInsideRect(View, MousePos, 6.0f * Scale) || ShareOverlayHovered))
+	const bool CursorOverMusicPlayer = CursorOverlapsUiRect(UiViewRect, 2.0f) ||
+					   (HasUiBelowTimer && CursorOverlapsUiRect(UiBelowTimer, 2.0f)) ||
+					   ShareOverlayHovered || ShareOverlayCursorOverlap;
+	if(AllowInteraction && !GameClient()->m_HudEditor.IsActive() && CursorOverMusicPlayer)
 	{
-		GameClient()->RenderTools()->RenderCursor(Ui()->MousePos(), 24.0f);
+		GameClient()->RenderTools()->RenderCursor(UiMousePos, CursorSize);
 	}
 
 	Graphics()->MapScreenToSize(Width, Height);

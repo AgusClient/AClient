@@ -1,4 +1,5 @@
 #include "aclient_voice.h"
+#include "hud_layout.h"
 
 #include <base/hash.h>
 #include <base/mem.h>
@@ -2179,27 +2180,28 @@ void CAClientVoice::OnUpdate()
 
 void CAClientVoice::OnRender()
 {
+	const bool HudEditorActive = GameClient()->m_HudEditor.IsActive();
 	const bool PendingInvite = HasPendingInvite();
-	if(!g_Config.m_AcVoiceHud)
+	if(!HudEditorActive && (!g_Config.m_AcVoiceHud || !HudLayout::IsEnabled(HudLayout::MODULE_VOICE_HUD)))
 		return;
-	if(!g_Config.m_AcVoiceEnabled && !PendingInvite)
+	if(!HudEditorActive && !g_Config.m_AcVoiceEnabled && !PendingInvite)
 		return;
-	if(g_Config.m_ClFocusMode && (g_Config.m_ClFocusModeHideHud || g_Config.m_ClFocusModeHideUI))
+	if(!HudEditorActive && g_Config.m_ClFocusMode && (g_Config.m_ClFocusModeHideHud || g_Config.m_ClFocusModeHideUI))
 		return;
-	if(Client()->State() != IClient::STATE_ONLINE && !IsInCustomRoom() && !PendingInvite)
+	if(!HudEditorActive && Client()->State() != IClient::STATE_ONLINE && !IsInCustomRoom() && !PendingInvite)
 		return;
 
 #if defined(CONF_VIDEORECORDER)
-	if(!((IVideo::Current() && g_Config.m_ClVideoShowhud) || (!IVideo::Current() && g_Config.m_ClShowhud)))
+	if(!HudEditorActive && !((IVideo::Current() && g_Config.m_ClVideoShowhud) || (!IVideo::Current() && g_Config.m_ClShowhud)))
 		return;
 #else
-	if(!g_Config.m_ClShowhud)
+	if(!HudEditorActive && !g_Config.m_ClShowhud)
 		return;
 #endif
 
 	const bool HasPeersSpeaking = g_Config.m_AcVoiceEnabled && (m_aSpeakingHudMask[0] | m_aSpeakingHudMask[1]) != 0;
 	const bool ShowSelf = g_Config.m_AcVoiceEnabled && m_IsTransmitting;
-	if(!ShowSelf && !HasPeersSpeaking && !PendingInvite)
+	if(!HudEditorActive && !ShowSelf && !HasPeersSpeaking && !PendingInvite)
 		return;
 
 	const CScreenRect PrevScreen = Graphics()->GetScreen();
@@ -2207,47 +2209,52 @@ void CAClientVoice::OnRender()
 	const float HudWidth = HudHeight * Graphics()->ScreenAspect();
 	Graphics()->MapScreenToSize(HudWidth, HudHeight);
 
-	float X = 5.0f;
-	float Y = 74.0f;
-	const float RowH = 9.0f;
-	const float RowGap = 1.5f;
-	const float PillFontSize = 5.8f;
-	const float DotSize = 2.8f;
+	const HudLayout::SModuleLayout VoiceLayout = HudLayout::Get(HudLayout::MODULE_VOICE_HUD, HudWidth, HudHeight);
+	const bool PosOverride = HudLayout::HasPositionOverride(HudLayout::MODULE_VOICE_HUD);
+	const float Scale = std::clamp(VoiceLayout.m_Scale / 100.0f, 0.5f, 2.0f);
+	const float Alpha = HudLayout::AlphaFactor(HudLayout::MODULE_VOICE_HUD);
+
+	float X = PosOverride ? std::clamp(VoiceLayout.m_X, 0.0f, std::max(0.0f, HudWidth - 74.0f * Scale)) : 5.0f;
+	float Y = PosOverride ? std::clamp(VoiceLayout.m_Y, 0.0f, std::max(0.0f, HudHeight - 22.0f * Scale)) : 74.0f;
+	const float RowH = 9.0f * Scale;
+	const float RowGap = 1.5f * Scale;
+	const float PillFontSize = 5.8f * Scale;
+	const float DotSize = 2.8f * Scale;
 
 	if(PendingInvite)
 	{
 		char aInvText[160];
 		str_format(aInvText, sizeof(aInvText), "Invitacion voz: %s -> %s%s (Esc / /ac_voice_accept)",
 			m_aPendingInviteFrom, m_aPendingInviteRoom, m_aPendingInvitePassword[0] ? " [Clave]" : "");
-		const float InvW = std::clamp(TextRender()->TextWidth(PillFontSize, aInvText, -1, -1.0f) + 8.0f, 96.0f, 195.0f);
-		CUIRect InviteBox(X, Y, InvW, 10.5f);
-		InviteBox.Draw(ColorRGBA(0.12f, 0.28f, 0.50f, 0.86f), IGraphics::CORNER_ALL, 2.0f);
+		const float InvW = std::clamp(TextRender()->TextWidth(PillFontSize, aInvText, -1, -1.0f) + 8.0f * Scale, 96.0f * Scale, 195.0f * Scale);
+		CUIRect InviteBox(X, Y, InvW, 10.5f * Scale);
+		InviteBox.Draw(ColorRGBA(0.12f, 0.28f, 0.50f, 0.86f * Alpha), IGraphics::CORNER_ALL, 2.0f * Scale);
 		CUIRect TextR = InviteBox;
-		TextR.VMargin(3.5f, &TextR);
-		TextRender()->TextColor(0.95f, 0.98f, 1.0f, 1.0f);
+		TextR.VMargin(3.5f * Scale, &TextR);
+		TextRender()->TextColor(0.95f, 0.98f, 1.0f, Alpha);
 		Ui()->DoLabel(&TextR, aInvText, PillFontSize, TEXTALIGN_ML);
 		TextRender()->TextColor(TextRender()->DefaultTextColor());
-		Y += 12.0f;
+		Y += 12.0f * Scale;
 	}
 
 	auto DrawSpeakerPill = [&](const char *pName, float Level, bool IsSelf) {
 		const float TextW = TextRender()->TextWidth(PillFontSize, pName, -1, -1.0f);
-		const float PillW = std::clamp(TextW + 12.0f, 28.0f, 74.0f);
+		const float PillW = std::clamp(TextW + 12.0f * Scale, 28.0f * Scale, 74.0f * Scale);
 
 		CUIRect Box(X, Y, PillW, RowH);
-		Box.Draw(ColorRGBA(0.06f, 0.08f, 0.12f, 0.62f), IGraphics::CORNER_ALL, 2.0f);
+		Box.Draw(ColorRGBA(0.06f, 0.08f, 0.12f, 0.62f * Alpha), IGraphics::CORNER_ALL, 2.0f * Scale);
 
-		CUIRect Dot(X + 3.0f, Y + (RowH - DotSize) * 0.5f, DotSize, DotSize);
-		Dot.Draw(IsSelf ? ColorRGBA(0.25f, 0.95f, 0.45f, 0.95f) : ColorRGBA(0.30f, 0.78f, 1.0f, 0.95f), IGraphics::CORNER_ALL, DotSize * 0.5f);
+		CUIRect Dot(X + 3.0f * Scale, Y + (RowH - DotSize) * 0.5f, DotSize, DotSize);
+		Dot.Draw(IsSelf ? ColorRGBA(0.25f, 0.95f, 0.45f, 0.95f * Alpha) : ColorRGBA(0.30f, 0.78f, 1.0f, 0.95f * Alpha), IGraphics::CORNER_ALL, DotSize * 0.5f);
 
 		if(IsSelf && Level > 0.01f)
 		{
-			CUIRect Meter(X + 1.5f, Y + RowH - 1.1f, (PillW - 3.0f) * std::clamp(Level, 0.0f, 1.0f), 0.9f);
-			Meter.Draw(ColorRGBA(0.25f, 0.95f, 0.45f, 0.85f), IGraphics::CORNER_ALL, 0.45f);
+			CUIRect Meter(X + 1.5f * Scale, Y + RowH - 1.1f * Scale, (PillW - 3.0f * Scale) * std::clamp(Level, 0.0f, 1.0f), 0.9f * Scale);
+			Meter.Draw(ColorRGBA(0.25f, 0.95f, 0.45f, 0.85f * Alpha), IGraphics::CORNER_ALL, 0.45f * Scale);
 		}
 
-		CUIRect LabelRect(X + 8.0f, Y, PillW - 10.0f, RowH);
-		TextRender()->TextColor(0.95f, 0.97f, 1.0f, 0.95f);
+		CUIRect LabelRect(X + 8.0f * Scale, Y, PillW - 10.0f * Scale, RowH);
+		TextRender()->TextColor(0.95f, 0.97f, 1.0f, 0.95f * Alpha);
 		Ui()->DoLabel(&LabelRect, pName, PillFontSize, TEXTALIGN_ML);
 		TextRender()->TextColor(TextRender()->DefaultTextColor());
 		Y += RowH + RowGap;
@@ -2276,6 +2283,12 @@ void CAClientVoice::OnRender()
 			DrawSpeakerPill(pName, 1.0f, false);
 			++Shown;
 		}
+	}
+
+	if(HudEditorActive && !ShowSelf && Shown == 0 && !PendingInvite)
+	{
+		DrawSpeakerPill(Localize("Tu"), 0.65f, true);
+		DrawSpeakerPill("Teammate", 1.0f, false);
 	}
 
 	Graphics()->MapScreen(PrevScreen);

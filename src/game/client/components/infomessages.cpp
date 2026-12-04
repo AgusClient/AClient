@@ -13,10 +13,14 @@
 #include <generated/protocol.h>
 
 #include <game/client/animstate.h>
+#include <game/client/components/tclient/hud_layout.h>
 #include <game/client/gameclient.h>
 #include <game/client/prediction/entities/character.h>
 #include <game/client/prediction/gameworld.h>
 #include <game/localization.h>
+
+#include <algorithm>
+#include <cmath>
 
 static constexpr float ROW_HEIGHT = 46.0f;
 static constexpr float FONT_SIZE = 36.0f;
@@ -127,7 +131,7 @@ void CInfoMessages::AddInfoMsg(const CInfoMsg &InfoMsg)
 		dbg_assert(InfoMsg.m_aVictimIds[i] >= 0 && InfoMsg.m_apVictimManagedTeeRenderInfos[i] != nullptr, "Info message victim invalid");
 	}
 
-	const float Height = 1.5f * 400.0f * 3.0f;
+	const float Height = 1.5f * 400.0f * 3.0f / std::max(0.4f, m_LastHudScale > 0.0f ? m_LastHudScale : 1.0f);
 	const float Width = Height * Graphics()->ScreenAspect();
 
 	CScreenRect ScreenRect = Graphics()->GetScreen();
@@ -307,7 +311,7 @@ void CInfoMessages::OnRaceFinishMessage(const CNetMsg_Sv_RaceFinish *pMsg)
 	AddInfoMsg(Finish);
 }
 
-void CInfoMessages::RenderKillMsg(const CInfoMsg &InfoMsg, float x, float y)
+void CInfoMessages::RenderKillMsg(const CInfoMsg &InfoMsg, float x, float y, float AlphaMult)
 {
 	ColorRGBA TextColor;
 	if(InfoMsg.m_VictimDDTeam)
@@ -319,7 +323,7 @@ void CInfoMessages::RenderKillMsg(const CInfoMsg &InfoMsg, float x, float y)
 	if(InfoMsg.m_VictimTextContainerIndex.Valid())
 	{
 		x -= TextRender()->GetBoundingBoxTextContainer(InfoMsg.m_VictimTextContainerIndex).m_W;
-		TextRender()->RenderTextContainer(InfoMsg.m_VictimTextContainerIndex, TextColor, TextRender()->DefaultTextOutlineColor(), x, y + (ROW_HEIGHT - FONT_SIZE) / 2.0f);
+		TextRender()->RenderTextContainer(InfoMsg.m_VictimTextContainerIndex, TextColor.WithMultipliedAlpha(AlphaMult), TextRender()->DefaultTextOutlineColor().WithMultipliedAlpha(AlphaMult), x, y + (ROW_HEIGHT - FONT_SIZE) / 2.0f);
 	}
 
 	// render victim flag
@@ -394,25 +398,25 @@ void CInfoMessages::RenderKillMsg(const CInfoMsg &InfoMsg, float x, float y)
 		if(InfoMsg.m_KillerTextContainerIndex.Valid())
 		{
 			x -= TextRender()->GetBoundingBoxTextContainer(InfoMsg.m_KillerTextContainerIndex).m_W;
-			TextRender()->RenderTextContainer(InfoMsg.m_KillerTextContainerIndex, TextColor, TextRender()->DefaultTextOutlineColor(), x, y + (ROW_HEIGHT - FONT_SIZE) / 2.0f);
+			TextRender()->RenderTextContainer(InfoMsg.m_KillerTextContainerIndex, TextColor.WithMultipliedAlpha(AlphaMult), TextRender()->DefaultTextOutlineColor().WithMultipliedAlpha(AlphaMult), x, y + (ROW_HEIGHT - FONT_SIZE) / 2.0f);
 		}
 	}
 }
 
-void CInfoMessages::RenderFinishMsg(const CInfoMsg &InfoMsg, float x, float y)
+void CInfoMessages::RenderFinishMsg(const CInfoMsg &InfoMsg, float x, float y, float AlphaMult)
 {
 	// render time diff
 	if(InfoMsg.m_DiffTextContainerIndex.Valid())
 	{
 		x -= TextRender()->GetBoundingBoxTextContainer(InfoMsg.m_DiffTextContainerIndex).m_W;
-		TextRender()->RenderTextContainer(InfoMsg.m_DiffTextContainerIndex, TextRender()->DefaultTextColor(), TextRender()->DefaultTextOutlineColor(), x, y + (ROW_HEIGHT - FONT_SIZE) / 2.0f);
+		TextRender()->RenderTextContainer(InfoMsg.m_DiffTextContainerIndex, TextRender()->DefaultTextColor().WithMultipliedAlpha(AlphaMult), TextRender()->DefaultTextOutlineColor().WithMultipliedAlpha(AlphaMult), x, y + (ROW_HEIGHT - FONT_SIZE) / 2.0f);
 	}
 
 	// render time
 	if(InfoMsg.m_TimeTextContainerIndex.Valid())
 	{
 		x -= TextRender()->GetBoundingBoxTextContainer(InfoMsg.m_TimeTextContainerIndex).m_W;
-		TextRender()->RenderTextContainer(InfoMsg.m_TimeTextContainerIndex, TextRender()->DefaultTextColor(), TextRender()->DefaultTextOutlineColor(), x, y + (ROW_HEIGHT - FONT_SIZE) / 2.0f);
+		TextRender()->RenderTextContainer(InfoMsg.m_TimeTextContainerIndex, TextRender()->DefaultTextColor().WithMultipliedAlpha(AlphaMult), TextRender()->DefaultTextOutlineColor().WithMultipliedAlpha(AlphaMult), x, y + (ROW_HEIGHT - FONT_SIZE) / 2.0f);
 	}
 
 	// render flag
@@ -429,7 +433,7 @@ void CInfoMessages::RenderFinishMsg(const CInfoMsg &InfoMsg, float x, float y)
 			TextColor = GameClient()->GetDDTeamColor(InfoMsg.m_VictimDDTeam, 0.75f);
 		else
 			TextColor = TextRender()->DefaultTextColor();
-		TextRender()->RenderTextContainer(InfoMsg.m_VictimTextContainerIndex, TextColor, TextRender()->DefaultTextOutlineColor(), x, y + (ROW_HEIGHT - FONT_SIZE) / 2.0f);
+		TextRender()->RenderTextContainer(InfoMsg.m_VictimTextContainerIndex, TextColor.WithMultipliedAlpha(AlphaMult), TextRender()->DefaultTextOutlineColor().WithMultipliedAlpha(AlphaMult), x, y + (ROW_HEIGHT - FONT_SIZE) / 2.0f);
 	}
 
 	// render victim tee
@@ -445,23 +449,43 @@ void CInfoMessages::OnRender()
 {
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
-	if(g_Config.m_ClFocusMode && (g_Config.m_ClFocusModeHideHud || g_Config.m_ClFocusModeHideUI))
+	const bool HudEditorActive = GameClient()->m_HudEditor.IsActive();
+	if(!HudEditorActive && !HudLayout::IsEnabled(HudLayout::MODULE_INFO_MESSAGES))
+		return;
+	if(!HudEditorActive && g_Config.m_ClFocusMode && (g_Config.m_ClFocusModeHideHud || g_Config.m_ClFocusModeHideUI))
 		return;
 
-	const float Height = 1.5f * 400.0f * 3.0f;
-	const float Width = Height * Graphics()->ScreenAspect();
+	const float Aspect = Graphics()->ScreenAspect();
+	const float HudHeight = 300.0f;
+	const float HudWidth = HudHeight * Aspect;
+	const HudLayout::SModuleLayout Layout = HudLayout::Get(HudLayout::MODULE_INFO_MESSAGES, HudWidth, HudHeight);
+	const bool PosOverride = HudLayout::HasPositionOverride(HudLayout::MODULE_INFO_MESSAGES);
+	const float Scale = std::clamp(Layout.m_Scale / 100.0f, 0.4f, 2.0f);
+	const float AlphaMult = HudLayout::AlphaFactor(HudLayout::MODULE_INFO_MESSAGES);
+
+	if(std::abs(Scale - m_LastHudScale) > 0.001f)
+	{
+		OnWindowResize();
+		m_LastHudScale = Scale;
+	}
+
+	const float Height = (1.5f * 400.0f * 3.0f) / Scale;
+	const float Width = Height * Aspect;
+	const float HudToInfo = Height / HudHeight;
 
 	Graphics()->MapScreenToSize(Width, Height);
-	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	Graphics()->SetColor(1.0f, 1.0f, 1.0f, AlphaMult);
 
 	int Showfps = g_Config.m_ClShowfps;
 #if defined(CONF_VIDEORECORDER)
 	if(IVideo::Current())
 		Showfps = 0;
 #endif
-	const float StartX = Width - 10.0f;
-	const float StartY = 30.0f + (Showfps ? 100.0f : 0.0f) + (g_Config.m_ClShowpred && Client()->State() != IClient::STATE_DEMOPLAYBACK ? 100.0f : 0.0f) + (g_Config.m_AcShowFrametime ? 100.0f : 0.0f);
+	const float BoxW = 120.0f * Scale;
+	const float StartX = PosOverride ? (std::clamp(Layout.m_X, 0.0f, std::max(0.0f, HudWidth - BoxW)) + BoxW) * HudToInfo : (Width - 10.0f);
+	const float StartY = PosOverride ? (std::clamp(Layout.m_Y, 0.0f, std::max(0.0f, HudHeight - 22.0f * Scale)) * HudToInfo) : (30.0f + (Showfps ? 100.0f : 0.0f) + (g_Config.m_ClShowpred && Client()->State() != IClient::STATE_DEMOPLAYBACK ? 100.0f : 0.0f) + (g_Config.m_AcShowFrametime ? 100.0f : 0.0f));
 
+	bool RenderedAny = false;
 	float y = StartY;
 	for(int i = 1; i <= MAX_INFOMSGS; i++)
 	{
@@ -480,13 +504,24 @@ void CInfoMessages::OnRender()
 
 		if(InfoMsg.m_Type == EType::TYPE_KILL && g_Config.m_ClShowKillMessages)
 		{
-			RenderKillMsg(InfoMsg, StartX, y);
+			RenderKillMsg(InfoMsg, StartX, y, AlphaMult);
 			y += ROW_HEIGHT;
+			RenderedAny = true;
 		}
 		else if(InfoMsg.m_Type == EType::TYPE_FINISH && g_Config.m_ClShowFinishMessages)
 		{
-			RenderFinishMsg(InfoMsg, StartX, y);
+			RenderFinishMsg(InfoMsg, StartX, y, AlphaMult);
 			y += ROW_HEIGHT;
+			RenderedAny = true;
 		}
+	}
+
+	if(HudEditorActive && !RenderedAny)
+	{
+		const char *pPreview = "Player  01:23.45";
+		const float PreviewW = TextRender()->TextWidth(FONT_SIZE, pPreview, -1, -1.0f);
+		TextRender()->TextColor(TextRender()->DefaultTextColor().WithMultipliedAlpha(AlphaMult));
+		TextRender()->Text(StartX - PreviewW, y + (ROW_HEIGHT - FONT_SIZE) * 0.5f, FONT_SIZE, pPreview, -1.0f);
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
 	}
 }

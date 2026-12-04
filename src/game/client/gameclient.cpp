@@ -5267,11 +5267,11 @@ bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutH
 
 	const float FastInputOffsetTicks = IsLocalForFastInput ? AcInputs::EffectiveOffsetTicksHook(false) : AcInputs::EffectiveOffsetTicks(true);
 	const int FastInputTicks = IsLocalForFastInput ? AcInputs::PredictionTicks(FastInputOffsetTicks) : AcInputs::PredictionTicksOthers(FastInputOffsetTicks);
-	if(FastInputTicks <= 0)
+	const bool SplitHookZeroOverride = IsLocalForFastInput && g_Config.m_AcInputSplitHookMove && AcInputs::EffectiveOffsetTicksMove(false) > 0.0f;
+	if(FastInputTicks <= 0 && !SplitHookZeroOverride)
 		return false;
 
 	const int BaseTick = Client()->PredGameTick(g_Config.m_ClDummy);
-	const float BaseIntra = std::clamp(Client()->PredIntraGameTick(g_Config.m_ClDummy), 0.0f, 1.0f);
 	float PredIntraTick = Client()->PredIntraGameTick(g_Config.m_ClDummy);
 	int PredTick = BaseTick;
 	AcInputs::ApplyOffset(FastInputOffsetTicks, PredTick, PredIntraTick);
@@ -5289,38 +5289,8 @@ bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutH
 
 	const int State0 = m_aClients[ClientId].m_aPredHookState[(PredTick - 1) % 200];
 	const int State1 = m_aClients[ClientId].m_aPredHookState[PredTick % 200];
-	if(State0 <= 0 && State1 <= 0)
+	if(State1 <= 0)
 	{
-		const int LocalTee = g_Config.m_ClDummy ^ m_IsDummySwapping;
-		const bool HoldingHook = (State0 == HOOK_RETRACTED || State1 == HOOK_RETRACTED) || (IsLocalForFastInput && m_Controls.m_aFastInput[LocalTee].m_Hook != 0);
-		if(HoldingHook)
-		{
-			int LastActiveTick = -1;
-			for(int t = PredTick - 1; t >= std::max(1, BaseTick); --t)
-			{
-				if(m_aClients[ClientId].m_aPredTick[t % 200] == t && m_aClients[ClientId].m_aPredHookState[t % 200] > 0)
-				{
-					LastActiveTick = t;
-					break;
-				}
-			}
-			if(LastActiveTick >= BaseTick)
-			{
-				OutHookActive = true;
-				const int ActiveState = m_aClients[ClientId].m_aPredHookState[LastActiveTick % 200];
-				const vec2 ActiveHookPos = m_aClients[ClientId].m_aPredHookPos[LastActiveTick % 200];
-				const int ActiveHookedPlayer = m_aClients[ClientId].m_aPredHookedPlayer[LastActiveTick % 200];
-				OutHookedPlayer = (ActiveState == HOOK_GRABBED) ? ActiveHookedPlayer : -1;
-				OutHookGrabbed = (ActiveState == HOOK_GRABBED && ActiveHookedPlayer < 0);
-				OutGrabbedHookPos = ActiveHookPos;
-				if(BaseTick == LastActiveTick && ActiveState != HOOK_GRABBED)
-					OutHookPos = mix(ActiveHookPos, m_aClients[ClientId].m_RenderPos, BaseIntra);
-				else
-					OutHookPos = ActiveHookPos;
-				return true;
-			}
-		}
-
 		OutHookActive = false;
 		OutHookGrabbed = false;
 		OutHookPos = m_aClients[ClientId].m_RenderPos;
@@ -5329,13 +5299,22 @@ bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutH
 	}
 
 	OutHookActive = true;
-	const vec2 H0 = (State0 > 0) ? m_aClients[ClientId].m_aPredHookPos[(PredTick - 1) % 200] : m_aClients[ClientId].m_aPredPos[(PredTick - 1) % 200];
-	const vec2 H1 = (State1 > 0) ? m_aClients[ClientId].m_aPredHookPos[PredTick % 200] : m_aClients[ClientId].m_aPredPos[PredTick % 200];
-	const int HookedPlayer1 = (State1 == HOOK_GRABBED) ? m_aClients[ClientId].m_aPredHookedPlayer[PredTick % 200] : ((State0 == HOOK_GRABBED) ? m_aClients[ClientId].m_aPredHookedPlayer[(PredTick - 1) % 200] : -1);
+	const vec2 H1 = m_aClients[ClientId].m_aPredHookPos[PredTick % 200];
+	vec2 H0;
+	if(State0 > 0)
+	{
+		H0 = m_aClients[ClientId].m_aPredHookPos[(PredTick - 1) % 200];
+	}
+	else
+	{
+		const vec2 RenderPos = m_aClients[ClientId].m_RenderPos;
+		H0 = (distance(RenderPos, H1) <= 350.0f) ? RenderPos : m_aClients[ClientId].m_aPredPos[(PredTick - 1) % 200];
+	}
+	const int HookedPlayer1 = (State1 == HOOK_GRABBED) ? m_aClients[ClientId].m_aPredHookedPlayer[PredTick % 200] : -1;
 	OutHookedPlayer = HookedPlayer1;
 	OutHookGrabbed = (State1 == HOOK_GRABBED && HookedPlayer1 < 0);
 	OutGrabbedHookPos = H1;
-	if(distance(H0, H1) > 350.0f)
+	if((State0 == HOOK_GRABBED && State1 == HOOK_GRABBED && HookedPlayer1 < 0) || distance(H0, H1) > 350.0f)
 	{
 		OutHookPos = H1;
 		return true;
@@ -6587,6 +6566,8 @@ void CGameClient::StoreSave(const char *pTeamMembers, const char *pGeneratedCode
 
 bool CGameClient::CheckNewInput()
 {
+	if(AcInputs::EffectiveOffsetTicks(false) <= 0.0f)
+		return false;
 	return m_Controls.CheckNewInput();
 }
 

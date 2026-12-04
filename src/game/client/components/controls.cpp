@@ -57,6 +57,11 @@ void CControls::ResetInput(int Dummy)
 	GameClient()->m_SnapTap.Reset(Dummy);
 	m_aMousePosOnAction[Dummy] = vec2(0.0f, 0.0f);
 	m_aHasMousePosOnAction[Dummy] = false;
+	if(Dummy == g_Config.m_ClDummy)
+	{
+		m_FastInputHookAction = false;
+		m_FastInputFireAction = false;
+	}
 }
 
 void CControls::OnPlayerDeath()
@@ -82,7 +87,7 @@ void CControls::ConKeyInputState(IConsole::IResult *pResult, void *pUserData)
 	const int Dummy = g_Config.m_ClDummy;
 	int *pVariable = pState->m_apVariables[Dummy];
 	const int NewValue = pResult->GetInteger(0);
-	if(pVariable == &pControls->m_aInputData[Dummy].m_Hook && *pVariable == 0 && NewValue != 0)
+	if(pVariable == &pControls->m_aInputData[Dummy].m_Hook && *pVariable == 0 && NewValue != 0 && pControls->m_aLastData[Dummy].m_Hook == 0)
 	{
 		pControls->CaptureSubTickAimPos(Dummy);
 	}
@@ -320,6 +325,9 @@ int CControls::SnapInput(int *pData)
 	{
 		if(!GameClient()->m_GameInfo.m_BugDDRaceInput)
 			ResetInput(g_Config.m_ClDummy);
+
+		m_FastInputHookAction = false;
+		m_FastInputFireAction = false;
 
 		mem_copy(pData, &m_aInputData[g_Config.m_ClDummy], sizeof(m_aInputData[0]));
 
@@ -626,8 +634,12 @@ bool CControls::CheckNewInput()
 
 		// When sub tick aiming is disabled on the first tick of a hook it's viable to update the fast input
 		// prediction on every mouse movement before the hook+direction input is sent and finalized.
+		bool HookCanLaunch = !Client()->m_IsLocalFrozen;
+		const int LocalId = GameClient()->m_Snap.m_LocalClientId;
+		if(HookCanLaunch && LocalId >= 0 && LocalId < MAX_CLIENTS && GameClient()->m_aClients[LocalId].m_IsPredicted)
+			HookCanLaunch = GameClient()->m_aClients[LocalId].m_RegularPredicted.m_HookState == HOOK_IDLE;
 		const bool RefreshHookAim = (g_Config.m_TcFastInputRepredictHook || g_Config.m_AcFastInputRepredictHook) && !g_Config.m_ClSubTickAiming &&
-					    Dummy == g_Config.m_ClDummy && TestInput.m_Hook && !m_aLastData[Dummy].m_Hook;
+					    Dummy == g_Config.m_ClDummy && TestInput.m_Hook && !m_aLastData[Dummy].m_Hook && HookCanLaunch;
 		bool SetMousePos = RefreshHookAim;
 		bool HasActionAim = false;
 		// We need to be careful about how we manage the mouse position to avoid mispredicted hooks and fires
@@ -666,8 +678,22 @@ bool CControls::CheckNewInput()
 			const ivec2 Target = QuantizeTargetPos(RawAimPos);
 			TestInput.m_TargetX = Target.x;
 			TestInput.m_TargetY = Target.y;
-			if((RefreshHookAim || HasActionAim) && (TestInput.m_TargetX != m_aFastInput[Dummy].m_TargetX || TestInput.m_TargetY != m_aFastInput[Dummy].m_TargetY))
-				NewInput[Dummy] = true;
+			if(TestInput.m_TargetX != m_aFastInput[Dummy].m_TargetX || TestInput.m_TargetY != m_aFastInput[Dummy].m_TargetY)
+			{
+				if(HasActionAim)
+				{
+					NewInput[Dummy] = true;
+				}
+				else if(RefreshHookAim)
+				{
+					const vec2 OldTarget((float)m_aFastInput[Dummy].m_TargetX, (float)m_aFastInput[Dummy].m_TargetY);
+					const vec2 NewTarget((float)TestInput.m_TargetX, (float)TestInput.m_TargetY);
+					const float OldLen = length(OldTarget);
+					const float NewLen = length(NewTarget);
+					if(OldLen <= 0.001f || NewLen <= 0.001f || dot(OldTarget / OldLen, NewTarget / NewLen) < 0.999995f)
+						NewInput[Dummy] = true;
+				}
+			}
 		}
 		else
 		{

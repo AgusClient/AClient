@@ -745,8 +745,8 @@ CHudEditor::SModuleVisual CHudEditor::GetModuleVisual(HudLayout::EModule Module)
 	}
 	case HudLayout::MODULE_MOVEMENT_INFO:
 	{
-		const float BoxW = 62.0f;
-		const float BoxH = std::max(8.0f, ComputeMovementBoxHeight());
+		const float BoxW = 62.0f * S;
+		const float BoxH = std::max(26.0f, ComputeMovementBoxHeight()) * S;
 		float BoxX = Layout.m_X;
 		float BoxY = Layout.m_Y;
 		if(!HudLayout::HasPositionOverride(Module))
@@ -755,7 +755,7 @@ CHudEditor::SModuleVisual CHudEditor::GetModuleVisual(HudLayout::EModule Module)
 			BoxY = 285.0f - BoxH - 4.0f - (g_Config.m_ClShowhudScore ? 56.0f : 0.0f);
 		}
 		Visual.m_Rect = CUIRect{BoxX, BoxY, BoxW, BoxH};
-		Visual.m_Rounding = 5.0f;
+		Visual.m_Rounding = 5.0f * S;
 		break;
 	}
 	case HudLayout::MODULE_GAME_TIMER:
@@ -818,6 +818,55 @@ CHudEditor::SModuleVisual CHudEditor::GetModuleVisual(HudLayout::EModule Module)
 		if(Visual.m_Rect.w <= 0.0f || Visual.m_Rect.h <= 0.0f)
 			Visual.m_Rect = GameClient()->m_MusicPlayer.GetHudEditorRect(true);
 		Visual.m_Rounding = std::min(5.0f * S, Visual.m_Rect.h * 0.24f);
+		break;
+	}
+	case HudLayout::MODULE_TEXT_INFO:
+	{
+		const int Rows = std::max(1, (g_Config.m_ClShowfps ? 1 : 0) + (g_Config.m_ClShowpred ? 1 : 0) + (g_Config.m_AcShowFrametime ? 1 : 0));
+		const float BoxW = 36.0f * S;
+		const float BoxH = (12.0f + (Rows - 1) * 15.0f) * S;
+		const float BoxX = HudLayout::HasPositionOverride(Module) ? Layout.m_X : std::max(0.0f, Width - 10.0f - BoxW);
+		const float BoxY = HudLayout::HasPositionOverride(Module) ? Layout.m_Y : 5.0f;
+		Visual.m_Rect = CUIRect{BoxX, BoxY, BoxW, BoxH};
+		Visual.m_Rounding = 3.0f;
+		break;
+	}
+	case HudLayout::MODULE_VOICE_HUD:
+	{
+		Visual.m_Rect = CUIRect{Layout.m_X, Layout.m_Y, 74.0f * S, 22.0f * S};
+		Visual.m_Rounding = 3.0f;
+		break;
+	}
+	case HudLayout::MODULE_BROADCAST:
+	{
+		const float BoxW = 140.0f * S;
+		const float BoxH = 16.0f * S;
+		const float BoxX = HudLayout::HasPositionOverride(Module) ? Layout.m_X : std::max(0.0f, (Width - BoxW) * 0.5f);
+		const float BoxY = HudLayout::HasPositionOverride(Module) ? Layout.m_Y : 40.0f;
+		Visual.m_Rect = CUIRect{BoxX, BoxY, BoxW, BoxH};
+		Visual.m_Rounding = 3.0f;
+		break;
+	}
+	case HudLayout::MODULE_INFO_MESSAGES:
+	{
+		const int ShowRows = (g_Config.m_ClShowfps ? 1 : 0) + (g_Config.m_ClShowpred ? 1 : 0) + (g_Config.m_AcShowFrametime ? 1 : 0);
+		const float BoxW = 120.0f * S;
+		const float BoxH = 22.0f * S;
+		const float BoxX = HudLayout::HasPositionOverride(Module) ? Layout.m_X : std::max(0.0f, Width - 1.67f * S - BoxW);
+		const float BoxY = HudLayout::HasPositionOverride(Module) ? Layout.m_Y : ((5.0f + ShowRows * 16.67f) / S);
+		Visual.m_Rect = CUIRect{BoxX, BoxY, BoxW, BoxH};
+		Visual.m_Rounding = 3.0f;
+		break;
+	}
+	case HudLayout::MODULE_SPECTATOR_HUD:
+	{
+		const float BoxW = 180.0f * S;
+		const float BoxH = 15.0f * S;
+		const float AdjustedHeight = Height - (g_Config.m_TcStatusBar ? (float)g_Config.m_TcStatusBarHeight : 0.0f);
+		const float BoxX = HudLayout::HasPositionOverride(Module) ? Layout.m_X : std::max(0.0f, Width - BoxW);
+		const float BoxY = HudLayout::HasPositionOverride(Module) ? Layout.m_Y : std::max(0.0f, AdjustedHeight - BoxH);
+		Visual.m_Rect = CUIRect{BoxX, BoxY, BoxW, BoxH};
+		Visual.m_Rounding = 5.0f * S;
 		break;
 	}
 	default:

@@ -3018,19 +3018,7 @@ void CClient::Update()
 					SendInput();
 				}
 
-				const bool HasFastInput =
-					(g_Config.m_AcInputs == AC_INPUTS_FAST && (g_Config.m_AcFastInputAmount > 0 || g_Config.m_TcFastInputAmount > 0)) ||
-					(g_Config.m_AcInputs == AC_INPUTS_BEST && g_Config.m_AcBestInputAmount > 0) ||
-					(g_Config.m_AcInputs == AC_INPUTS_SAIKO && g_Config.m_AcSaikoInputAmount > 0) ||
-					(g_Config.m_AcInputs == AC_INPUTS_DELTA && g_Config.m_AcDeltaInputAmount > 0) ||
-					(g_Config.m_AcInputs == AC_INPUTS_F && g_Config.m_AcFInputAmount > 0) ||
-					(g_Config.m_AcInputs == AC_INPUTS_CLOUD && g_Config.m_AcCloudInputAmount > 0) ||
-					(g_Config.m_AcInputs == AC_INPUTS_ACLIENT && g_Config.m_AcAClientInputAmount > 0) ||
-					(g_Config.m_AcInputs == AC_INPUTS_AX30 && g_Config.m_AcAX30InputAmount > 0) ||
-					(g_Config.m_AcInputs == AC_INPUTS_AXV2 && g_Config.m_AcAXv2InputAmount > 0) ||
-					(g_Config.m_AcInputSplitHookMove && g_Config.m_AcInputs != AC_INPUTS_OFF && (g_Config.m_AcTickInputHookAmount > 0 || g_Config.m_AcFastInputHookAmount > 0)) ||
-					(g_Config.m_TcFastInput && g_Config.m_TcFastInputAmount > 0);
-				if(HasFastInput && GameClient()->CheckNewInput())
+				if(GameClient()->CheckNewInput())
 				{
 					Repredict = true;
 				}

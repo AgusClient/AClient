@@ -84,6 +84,10 @@ void CHud::ResetHudContainers()
 	m_PrevScoreLayoutX = -1.0f;
 	m_PrevScoreLayoutY = -1.0f;
 	m_PrevScorePosOverride = false;
+	m_LastTextInfoScale = -1.0f;
+	m_LastTextInfoRightX = -1.0f;
+	m_LastTextInfoY = -1.0f;
+	m_LastMovementInfoScale = -1.0f;
 }
 
 void CHud::OnWindowResize()
@@ -605,55 +609,88 @@ void CHud::RenderWarmupTimer()
 
 void CHud::RenderTextInfo()
 {
+	const bool HudEditorActiveText = GameClient()->m_HudEditor.IsActive();
+	const bool TextInfoEnabled = HudEditorActiveText || HudLayout::IsEnabled(HudLayout::MODULE_TEXT_INFO);
 	int Showfps = g_Config.m_ClShowfps;
 #if defined(CONF_VIDEORECORDER)
 	if(IVideo::Current())
 		Showfps = 0;
 #endif
-	if(Showfps)
+	const bool ShowPred = g_Config.m_ClShowpred && Client()->State() != IClient::STATE_DEMOPLAYBACK;
+	const bool ShowFrametime = g_Config.m_AcShowFrametime != 0;
+	if(TextInfoEnabled && (Showfps || ShowPred || ShowFrametime || HudEditorActiveText))
 	{
-		char aBuf[16];
-		const int FramesPerSecond = round_to_int(1.0f / Client()->FrameTimeAverage());
-		str_format(aBuf, sizeof(aBuf), "%d", FramesPerSecond);
+		const HudLayout::SModuleLayout TextLayout = HudLayout::Get(HudLayout::MODULE_TEXT_INFO, m_Width, m_Height);
+		const bool PosOverride = HudLayout::HasPositionOverride(HudLayout::MODULE_TEXT_INFO);
+		const float Scale = std::clamp(TextLayout.m_Scale / 100.0f, 0.5f, 2.5f);
+		const float Alpha = HudLayout::AlphaFactor(HudLayout::MODULE_TEXT_INFO);
+		const float FontSize = 12.0f * Scale;
+		const float BoxW = 36.0f * Scale;
+		const float RightEdge = PosOverride ? (std::clamp(TextLayout.m_X, 0.0f, std::max(0.0f, m_Width - BoxW)) + BoxW) : (m_Width - 10.0f);
+		float NextY = PosOverride ? std::clamp(TextLayout.m_Y, 0.0f, std::max(0.0f, m_Height - FontSize)) : 5.0f;
 
-		static float s_TextWidth0 = TextRender()->TextWidth(12.f, "0", -1, -1.0f);
-		static float s_TextWidth00 = TextRender()->TextWidth(12.f, "00", -1, -1.0f);
-		static float s_TextWidth000 = TextRender()->TextWidth(12.f, "000", -1, -1.0f);
-		static float s_TextWidth0000 = TextRender()->TextWidth(12.f, "0000", -1, -1.0f);
-		static float s_TextWidth00000 = TextRender()->TextWidth(12.f, "00000", -1, -1.0f);
-		static const float s_aTextWidth[5] = {s_TextWidth0, s_TextWidth00, s_TextWidth000, s_TextWidth0000, s_TextWidth00000};
-
-		int DigitIndex = GetDigitsIndex(FramesPerSecond, 4);
-
-		CTextCursor Cursor;
-		Cursor.SetPosition(vec2(m_Width - 10 - s_aTextWidth[DigitIndex], 5));
-		Cursor.m_FontSize = 12.0f;
-		auto OldFlags = TextRender()->GetRenderFlags();
-		TextRender()->SetRenderFlags(OldFlags | TEXT_RENDER_FLAG_ONE_TIME_USE);
-		if(m_FPSTextContainerIndex.Valid())
-			TextRender()->RecreateTextContainerSoft(m_FPSTextContainerIndex, &Cursor, aBuf);
-		else
-			TextRender()->CreateTextContainer(m_FPSTextContainerIndex, &Cursor, "0");
-		TextRender()->SetRenderFlags(OldFlags);
-		if(m_FPSTextContainerIndex.Valid())
+		if(std::abs(Scale - m_LastTextInfoScale) > 0.001f || std::abs(RightEdge - m_LastTextInfoRightX) > 0.01f || std::abs(NextY - m_LastTextInfoY) > 0.01f)
 		{
-			TextRender()->RenderTextContainer(m_FPSTextContainerIndex, TextRender()->DefaultTextColor(), TextRender()->DefaultTextOutlineColor());
+			TextRender()->DeleteTextContainer(m_FPSTextContainerIndex);
+			m_LastTextInfoScale = Scale;
+			m_LastTextInfoRightX = RightEdge;
+			m_LastTextInfoY = NextY;
 		}
-	}
-	float NextY = Showfps ? 20.0f : 5.0f;
-	if(g_Config.m_ClShowpred && Client()->State() != IClient::STATE_DEMOPLAYBACK)
-	{
-		char aBuf[64];
-		str_format(aBuf, sizeof(aBuf), "%d", Client()->GetPredictionTime());
-		TextRender()->Text(m_Width - 10 - TextRender()->TextWidth(12, aBuf, -1, -1.0f), NextY, 12, aBuf, -1.0f);
-		NextY += 15.0f;
-	}
-	if(g_Config.m_AcShowFrametime)
-	{
-		char aBuf[64];
-		const float FrameTimeMs = Client()->FrameTimeAverage() * 1000.0f;
-		str_format(aBuf, sizeof(aBuf), "%.1f", FrameTimeMs);
-		TextRender()->Text(m_Width - 10 - TextRender()->TextWidth(12, aBuf, -1, -1.0f), NextY, 12, aBuf, -1.0f);
+		const ColorRGBA TextCol = TextRender()->DefaultTextColor().WithMultipliedAlpha(Alpha);
+		const ColorRGBA OutlineCol = TextRender()->DefaultTextOutlineColor().WithMultipliedAlpha(Alpha);
+		const bool DrawPreviewAll = HudEditorActiveText && !Showfps && !ShowPred && !ShowFrametime;
+
+		if(Showfps || DrawPreviewAll)
+		{
+			char aBuf[16];
+			const int FramesPerSecond = DrawPreviewAll ? 240 : round_to_int(1.0f / Client()->FrameTimeAverage());
+			str_format(aBuf, sizeof(aBuf), "%d", FramesPerSecond);
+
+			static float s_aBaseDigitWidth[5] = {};
+			if(s_aBaseDigitWidth[0] <= 0.0f)
+			{
+				s_aBaseDigitWidth[0] = TextRender()->TextWidth(12.f, "0", -1, -1.0f);
+				s_aBaseDigitWidth[1] = TextRender()->TextWidth(12.f, "00", -1, -1.0f);
+				s_aBaseDigitWidth[2] = TextRender()->TextWidth(12.f, "000", -1, -1.0f);
+				s_aBaseDigitWidth[3] = TextRender()->TextWidth(12.f, "0000", -1, -1.0f);
+				s_aBaseDigitWidth[4] = TextRender()->TextWidth(12.f, "00000", -1, -1.0f);
+			}
+			const int DigitIndex = GetDigitsIndex(FramesPerSecond, 4);
+
+			CTextCursor Cursor;
+			Cursor.SetPosition(vec2(RightEdge - s_aBaseDigitWidth[DigitIndex] * Scale, NextY));
+			Cursor.m_FontSize = FontSize;
+			auto OldFlags = TextRender()->GetRenderFlags();
+			TextRender()->SetRenderFlags(OldFlags | TEXT_RENDER_FLAG_ONE_TIME_USE);
+			if(m_FPSTextContainerIndex.Valid())
+				TextRender()->RecreateTextContainerSoft(m_FPSTextContainerIndex, &Cursor, aBuf);
+			else
+				TextRender()->CreateTextContainer(m_FPSTextContainerIndex, &Cursor, "0");
+			TextRender()->SetRenderFlags(OldFlags);
+			if(m_FPSTextContainerIndex.Valid())
+			{
+				TextRender()->RenderTextContainer(m_FPSTextContainerIndex, TextCol, OutlineCol);
+			}
+			NextY += 15.0f * Scale;
+		}
+		if(ShowPred || DrawPreviewAll)
+		{
+			char aBuf[64];
+			str_format(aBuf, sizeof(aBuf), "%d", DrawPreviewAll ? 12 : Client()->GetPredictionTime());
+			TextRender()->TextColor(TextCol);
+			TextRender()->Text(RightEdge - TextRender()->TextWidth(FontSize, aBuf, -1, -1.0f), NextY, FontSize, aBuf, -1.0f);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+			NextY += 15.0f * Scale;
+		}
+		if(ShowFrametime || DrawPreviewAll)
+		{
+			char aBuf[64];
+			const float FrameTimeMs = DrawPreviewAll ? 4.2f : Client()->FrameTimeAverage() * 1000.0f;
+			str_format(aBuf, sizeof(aBuf), "%.1f", FrameTimeMs);
+			TextRender()->TextColor(TextCol);
+			TextRender()->Text(RightEdge - TextRender()->TextWidth(FontSize, aBuf, -1, -1.0f), NextY, FontSize, aBuf, -1.0f);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+		}
 	}
 
 	if(g_Config.m_TcMiniDebug)
@@ -1851,7 +1888,21 @@ void CHud::RenderMovementInformation()
 
 	const HudLayout::SModuleLayout Layout = HudLayout::Get(HudLayout::MODULE_MOVEMENT_INFO, m_Width, m_Height);
 	const bool PosOverride = HudLayout::HasPositionOverride(HudLayout::MODULE_MOVEMENT_INFO);
+	const float Scale = std::clamp(Layout.m_Scale / 100.0f, 0.5f, 2.0f);
 	const float AlphaFactor = HudLayout::AlphaFactor(HudLayout::MODULE_MOVEMENT_INFO);
+	if(std::abs(Scale - m_LastMovementInfoScale) > 0.001f)
+	{
+		TextRender()->DeleteTextContainer(m_PlayerAngleTextContainerIndex);
+		m_PlayerPrevAngle = -INFINITY;
+		for(int i = 0; i < 2; i++)
+		{
+			TextRender()->DeleteTextContainer(m_aPlayerSpeedTextContainers[i]);
+			m_aPlayerPrevSpeed[i] = -INFINITY;
+			TextRender()->DeleteTextContainer(m_aPlayerPositionContainers[i]);
+			m_aPlayerPrevPosition[i] = -INFINITY;
+		}
+		m_LastMovementInfoScale = Scale;
+	}
 
 	const int ClientId = GameClient()->m_Snap.m_SpecInfo.m_Active ? GameClient()->m_Snap.m_SpecInfo.m_SpectatorId : GameClient()->m_Snap.m_LocalClientId;
 	const bool PosOnly = ClientId == SPEC_FREEVIEW || (GameClient()->m_aClients[ClientId].m_SpecCharPresent);
@@ -1862,8 +1913,10 @@ void CHud::RenderMovementInformation()
 		if(!HudEditorActive)
 			return;
 
-		const float BoxWidth = 62.0f;
-		const float BoxHeight = 56.0f;
+		const float BoxWidth = 62.0f * Scale;
+		const float BoxHeight = 26.0f * Scale;
+		const float LineH = MOVEMENT_INFORMATION_LINE_HEIGHT * Scale;
+		const float Fontsize = 6.0f * Scale;
 		float StartX = m_Width - BoxWidth;
 		float StartY = 285.0f - BoxHeight - 4.0f;
 		if(g_Config.m_ClShowhudScore)
@@ -1873,16 +1926,17 @@ void CHud::RenderMovementInformation()
 			StartX = std::clamp(Layout.m_X, 0.0f, std::max(0.0f, m_Width - BoxWidth));
 			StartY = std::clamp(Layout.m_Y, 0.0f, std::max(0.0f, m_Height - BoxHeight));
 		}
-		Graphics()->DrawRect(StartX, StartY, BoxWidth, BoxHeight, ColorRGBA(0.0f, 0.0f, 0.0f, 0.4f * AlphaFactor), IGraphics::CORNER_L, 5.0f);
+		Graphics()->DrawRect(StartX, StartY, BoxWidth, BoxHeight, ColorRGBA(0.0f, 0.0f, 0.0f, 0.4f * AlphaFactor), IGraphics::CORNER_L, 5.0f * Scale);
 		TextRender()->TextColor(TextRender()->DefaultTextColor().WithMultipliedAlpha(AlphaFactor));
-		TextRender()->Text(StartX + 2.0f, StartY + 2.0f, 6.0f, Localize("Position:"), -1.0f);
-		TextRender()->Text(StartX + 2.0f, StartY + 11.0f, 6.0f, "X: 0.00", -1.0f);
-		TextRender()->Text(StartX + 2.0f, StartY + 20.0f, 6.0f, "Y: 0.00", -1.0f);
+		TextRender()->Text(StartX + 2.0f * Scale, StartY + 2.0f * Scale, Fontsize, Localize("Position:"), -1.0f);
+		TextRender()->Text(StartX + 2.0f * Scale, StartY + 2.0f * Scale + LineH, Fontsize, "X: 0.00", -1.0f);
+		TextRender()->Text(StartX + 2.0f * Scale, StartY + 2.0f * Scale + LineH * 2.0f, Fontsize, "Y: 0.00", -1.0f);
 		TextRender()->TextColor(TextRender()->DefaultTextColor());
 		return;
 	}
-	const float LineSpacer = 1.0f; // above and below each entry
-	const float Fontsize = 6.0f;
+	const float LineSpacer = 1.0f * Scale; // above and below each entry
+	const float Fontsize = 6.0f * Scale;
+	const float LineH = MOVEMENT_INFORMATION_LINE_HEIGHT * Scale;
 
 	float BoxHeight = GetMovementInformationBoxHeight();
 	bool HasDummyInfo = false;
@@ -1935,7 +1989,8 @@ void CHud::RenderMovementInformation()
 	if(ShowDummyAngle)
 		BoxHeight += 1.0f * MOVEMENT_INFORMATION_LINE_HEIGHT;
 
-	const float BoxWidth = 62.0f;
+	const float BoxWidth = 62.0f * Scale;
+	BoxHeight *= Scale;
 
 	float StartX = m_Width - BoxWidth;
 	float StartY = 285.0f - BoxHeight - 4.0f; // 4 units distance to the next display;
@@ -1949,20 +2004,20 @@ void CHud::RenderMovementInformation()
 		StartY = std::clamp(Layout.m_Y, 0.0f, std::max(0.0f, m_Height - BoxHeight));
 	}
 
-	Graphics()->DrawRect(StartX, StartY, BoxWidth, BoxHeight, ColorRGBA(0.0f, 0.0f, 0.0f, 0.4f * AlphaFactor), IGraphics::CORNER_L, 5.0f);
+	Graphics()->DrawRect(StartX, StartY, BoxWidth, BoxHeight, ColorRGBA(0.0f, 0.0f, 0.0f, 0.4f * AlphaFactor), IGraphics::CORNER_L, 5.0f * Scale);
 
 	const CMovementInformation Info = GetMovementInformation(ClientId, g_Config.m_ClDummy);
 
 	float y = StartY + LineSpacer * 2.0f;
-	const float LeftX = StartX + 2.0f;
-	const float RightX = StartX + BoxWidth - 2.0f;
+	const float LeftX = StartX + 2.0f * Scale;
+	const float RightX = StartX + BoxWidth - 2.0f * Scale;
 	const ColorRGBA BaseTextColor = TextRender()->DefaultTextColor().WithMultipliedAlpha(AlphaFactor);
 	TextRender()->TextColor(BaseTextColor);
 
 	if(g_Config.m_ClShowhudPlayerPosition)
 	{
 		TextRender()->Text(LeftX, y, Fontsize, Localize("Position:"), -1.0f);
-		y += MOVEMENT_INFORMATION_LINE_HEIGHT;
+		y += LineH;
 
 		TextRender()->Text(LeftX, y, Fontsize, "X:", -1.0f);
 		UpdateMovementInformationTextContainer(m_aPlayerPositionContainers[0], Fontsize, Info.m_Pos.x, m_aPlayerPrevPosition[0]);
@@ -1972,12 +2027,12 @@ void CHud::RenderMovementInformation()
 			TextColor = ColorRGBA(0.2f, 1.0f, 0.2f, 1.0f).WithMultipliedAlpha(AlphaFactor);
 
 		RenderMovementInformationTextContainer(m_aPlayerPositionContainers[0], TextColor, RightX, y);
-		y += MOVEMENT_INFORMATION_LINE_HEIGHT;
+		y += LineH;
 
 		TextRender()->Text(LeftX, y, Fontsize, "Y:", -1.0f);
 		UpdateMovementInformationTextContainer(m_aPlayerPositionContainers[1], Fontsize, Info.m_Pos.y, m_aPlayerPrevPosition[1]);
 		RenderMovementInformationTextContainer(m_aPlayerPositionContainers[1], BaseTextColor, RightX, y);
-		y += MOVEMENT_INFORMATION_LINE_HEIGHT;
+		y += LineH;
 
 		if(ShowDummyPos)
 		{
@@ -1993,12 +2048,12 @@ void CHud::RenderMovementInformation()
 			TextRender()->TextColor(DummyTextColor);
 			TextRender()->Text(RightX - TextRender()->TextWidth(Fontsize, aBuf), y, Fontsize, aBuf, -1.0f);
 			TextRender()->TextColor(BaseTextColor);
-			y += MOVEMENT_INFORMATION_LINE_HEIGHT;
+			y += LineH;
 
 			TextRender()->Text(LeftX, y, Fontsize, "DY:", -1.0f);
 			str_format(aBuf, sizeof(aBuf), "%.2f", DummyInfo.m_Pos.y);
 			TextRender()->Text(RightX - TextRender()->TextWidth(Fontsize, aBuf), y, Fontsize, aBuf, -1.0f);
-			y += MOVEMENT_INFORMATION_LINE_HEIGHT;
+			y += LineH;
 		}
 	}
 
@@ -2011,7 +2066,7 @@ void CHud::RenderMovementInformation()
 	if(g_Config.m_ClShowhudPlayerSpeed)
 	{
 		TextRender()->Text(LeftX, y, Fontsize, Localize("Speed:"), -1.0f);
-		y += MOVEMENT_INFORMATION_LINE_HEIGHT;
+		y += LineH;
 
 		const char aaCoordinates[][4] = {"X:", "Y:"};
 		for(int i = 0; i < 2; i++)
@@ -2024,7 +2079,7 @@ void CHud::RenderMovementInformation()
 			TextRender()->Text(LeftX, y, Fontsize, aaCoordinates[i], -1.0f);
 			UpdateMovementInformationTextContainer(m_aPlayerSpeedTextContainers[i], Fontsize, i == 0 ? Info.m_Speed.x : Info.m_Speed.y, m_aPlayerPrevSpeed[i]);
 			RenderMovementInformationTextContainer(m_aPlayerSpeedTextContainers[i], Color, RightX, y);
-			y += MOVEMENT_INFORMATION_LINE_HEIGHT;
+			y += LineH;
 		}
 
 		if(ShowDummySpeed)
@@ -2034,12 +2089,12 @@ void CHud::RenderMovementInformation()
 			TextRender()->Text(LeftX, y, Fontsize, "DX:", -1.0f);
 			str_format(aBuf, sizeof(aBuf), "%.2f", DummyInfo.m_Speed.x);
 			TextRender()->Text(RightX - TextRender()->TextWidth(Fontsize, aBuf), y, Fontsize, aBuf, -1.0f);
-			y += MOVEMENT_INFORMATION_LINE_HEIGHT;
+			y += LineH;
 
 			TextRender()->Text(LeftX, y, Fontsize, "DY:", -1.0f);
 			str_format(aBuf, sizeof(aBuf), "%.2f", DummyInfo.m_Speed.y);
 			TextRender()->Text(RightX - TextRender()->TextWidth(Fontsize, aBuf), y, Fontsize, aBuf, -1.0f);
-			y += MOVEMENT_INFORMATION_LINE_HEIGHT;
+			y += LineH;
 		}
 
 		TextRender()->TextColor(BaseTextColor);
@@ -2048,11 +2103,11 @@ void CHud::RenderMovementInformation()
 	if(g_Config.m_ClShowhudPlayerAngle)
 	{
 		TextRender()->Text(LeftX, y, Fontsize, Localize("Angle:"), -1.0f);
-		y += MOVEMENT_INFORMATION_LINE_HEIGHT;
+		y += LineH;
 
 		UpdateMovementInformationTextContainer(m_PlayerAngleTextContainerIndex, Fontsize, Info.m_Angle, m_PlayerPrevAngle);
 		RenderMovementInformationTextContainer(m_PlayerAngleTextContainerIndex, BaseTextColor, RightX, y);
-		y += MOVEMENT_INFORMATION_LINE_HEIGHT;
+		y += LineH;
 
 		if(ShowDummyAngle)
 		{
@@ -2069,17 +2124,31 @@ void CHud::RenderMovementInformation()
 
 void CHud::RenderSpectatorHud()
 {
-	if(!g_Config.m_ClShowhudSpectator)
+	const bool HudEditorActive = GameClient()->m_HudEditor.IsActive();
+	if(!HudEditorActive && (!g_Config.m_ClShowhudSpectator || !HudLayout::IsEnabled(HudLayout::MODULE_SPECTATOR_HUD)))
 		return;
 
-	// TClient
-	float AdjustedHeight = m_Height - (g_Config.m_TcStatusBar ? g_Config.m_TcStatusBarHeight : 0.0f);
+	const HudLayout::SModuleLayout Layout = HudLayout::Get(HudLayout::MODULE_SPECTATOR_HUD, m_Width, m_Height);
+	const bool PosOverride = HudLayout::HasPositionOverride(HudLayout::MODULE_SPECTATOR_HUD);
+	const float Scale = std::clamp(Layout.m_Scale / 100.0f, 0.5f, 2.0f);
+	const float Alpha = HudLayout::AlphaFactor(HudLayout::MODULE_SPECTATOR_HUD);
+
+	const float BoxW = 180.0f * Scale;
+	const float BoxH = 15.0f * Scale;
+	const float AdjustedHeight = m_Height - (g_Config.m_TcStatusBar ? g_Config.m_TcStatusBarHeight : 0.0f);
+	const float BoxX = PosOverride ? std::clamp(Layout.m_X, 0.0f, std::max(0.0f, m_Width - BoxW)) : (m_Width - BoxW);
+	const float BoxY = PosOverride ? std::clamp(Layout.m_Y, 0.0f, std::max(0.0f, m_Height - BoxH)) : std::max(0.0f, AdjustedHeight - BoxH);
+
 	// draw the box
-	Graphics()->DrawRect(m_Width - 180.0f, AdjustedHeight - 15.0f, 180.0f, 15.0f, ColorRGBA(0.0f, 0.0f, 0.0f, 0.4f), IGraphics::CORNER_TL, 5.0f);
+	Graphics()->DrawRect(BoxX, BoxY, BoxW, BoxH, ColorRGBA(0.0f, 0.0f, 0.0f, 0.4f * Alpha), PosOverride ? IGraphics::CORNER_ALL : IGraphics::CORNER_TL, 5.0f * Scale);
 
 	// draw the text
 	char aBuf[128];
-	if(GameClient()->m_MultiViewActivated)
+	if(!GameClient()->m_Snap.m_SpecInfo.m_Active && HudEditorActive)
+	{
+		str_copy(aBuf, Localize("Following Player", "Spectating"));
+	}
+	else if(GameClient()->m_MultiViewActivated)
 	{
 		str_copy(aBuf, Localize("Multi-View"));
 	}
@@ -2095,26 +2164,30 @@ void CHud::RenderSpectatorHud()
 	{
 		str_copy(aBuf, Localize("Free-View"));
 	}
-	TextRender()->Text(m_Width - 174.0f, AdjustedHeight - 15.0f + (15.f - 8.f) / 2.f, 8.0f, aBuf, -1.0f);
+	TextRender()->TextColor(TextRender()->DefaultTextColor().WithMultipliedAlpha(Alpha));
+	TextRender()->Text(BoxX + 6.0f * Scale, BoxY + (BoxH - 8.0f * Scale) / 2.0f, 8.0f * Scale, aBuf, -1.0f);
+	TextRender()->TextColor(TextRender()->DefaultTextColor());
 
 	// draw the camera info
 	if(Client()->State() != IClient::STATE_DEMOPLAYBACK && GameClient()->m_Camera.SpectatingPlayer() && GameClient()->m_Camera.CanUseAutoSpecCamera() && g_Config.m_ClSpecAutoSync)
 	{
 		bool AutoSpecCameraEnabled = GameClient()->m_Camera.m_AutoSpecCamera;
 		const char *pLabelText = Localize("AUTO", "Spectating Camera Mode Icon");
-		const float TextWidth = TextRender()->TextWidth(6.0f, pLabelText);
+		const float LabelFontSize = 6.0f * Scale;
+		const float TextWidth = TextRender()->TextWidth(LabelFontSize, pLabelText);
 
-		constexpr float RightMargin = 4.0f;
-		constexpr float IconWidth = 6.0f;
-		constexpr float Padding = 3.0f;
+		const float RightMargin = 4.0f * Scale;
+		const float IconWidth = 6.0f * Scale;
+		const float Padding = 3.0f * Scale;
 		const float TagWidth = IconWidth + TextWidth + Padding * 3.0f;
-		const float TagX = m_Width - RightMargin - TagWidth;
-		Graphics()->DrawRect(TagX, m_Height - 12.0f, TagWidth, 10.0f, ColorRGBA(1.0f, 1.0f, 1.0f, AutoSpecCameraEnabled ? 0.50f : 0.10f), IGraphics::CORNER_ALL, 2.5f);
-		TextRender()->TextColor(1, 1, 1, AutoSpecCameraEnabled ? 1.0f : 0.65f);
+		const float TagX = BoxX + BoxW - RightMargin - TagWidth;
+		const float TagY = BoxY + (BoxH - 10.0f * Scale) * 0.5f;
+		Graphics()->DrawRect(TagX, TagY, TagWidth, 10.0f * Scale, ColorRGBA(1.0f, 1.0f, 1.0f, (AutoSpecCameraEnabled ? 0.50f : 0.10f) * Alpha), IGraphics::CORNER_ALL, 2.5f * Scale);
+		TextRender()->TextColor(1, 1, 1, (AutoSpecCameraEnabled ? 1.0f : 0.65f) * Alpha);
 		TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
-		TextRender()->Text(TagX + Padding, m_Height - 10.0f, 6.0f, FontIcon::CAMERA, -1.0f);
+		TextRender()->Text(TagX + Padding, TagY + 2.0f * Scale, LabelFontSize, FontIcon::CAMERA, -1.0f);
 		TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
-		TextRender()->Text(TagX + Padding + IconWidth + Padding, m_Height - 10.0f, 6.0f, pLabelText, -1.0f);
+		TextRender()->Text(TagX + Padding + IconWidth + Padding, TagY + 2.0f * Scale, LabelFontSize, pLabelText, -1.0f);
 		TextRender()->TextColor(1, 1, 1, 1);
 	}
 }
@@ -2281,6 +2354,10 @@ void CHud::OnRender()
 			if(HudEditorActive)
 				RenderSpectatorCount();
 			RenderMovementInformation();
+			RenderSpectatorHud();
+		}
+		else if(HudEditorActive)
+		{
 			RenderSpectatorHud();
 		}
 
