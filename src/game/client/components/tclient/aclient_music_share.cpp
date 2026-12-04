@@ -94,6 +94,11 @@ namespace
 	constexpr int META_TITLE_LEN = 96;
 	constexpr int META_ARTIST_LEN = 96;
 	constexpr int META_PACKET_LEN = CAClientMusicShare::HEADER_LEN + 4 + META_TITLE_LEN + META_ARTIST_LEN + 1 + 4 + 4; // 226
+	constexpr int META_PACKET_LEN_V2 = META_PACKET_LEN + NAME_FIELD_LEN; // 242 (+ HostName)
+	constexpr int CTRL_TAG_PACKET_LEN = CAClientMusicShare::HEADER_LEN + 4; // 25 ("ACST")
+	constexpr int LEAVE_TAG_PACKET_LEN = CAClientMusicShare::HEADER_LEN + 4 + NAME_FIELD_LEN; // 41 ("ACLV" + Name)
+	constexpr int MAX_GROUP_PEERS = 64;
+	constexpr int64_t INVITE_TTL_SECONDS = 120;
 
 	inline void WriteU32LE(uint8_t *pDst, uint32_t v)
 	{
@@ -142,6 +147,30 @@ namespace
 		if(CopyLen > 0)
 			std::memcpy(pDst, pSrc, CopyLen);
 		pDst[CopyLen] = '\0';
+	}
+
+	inline uint32_t HashNameNocase(const char *pName)
+	{
+		uint32_t Hash = 2166136261U;
+		if(!pName)
+			return Hash;
+		for(const unsigned char *p = (const unsigned char *)pName; *p; ++p)
+		{
+			Hash ^= (uint32_t)std::tolower(*p);
+			Hash *= 16777619U;
+		}
+		return Hash;
+	}
+
+	inline uint64_t HashBytes64(const uint8_t *pData, int Len)
+	{
+		uint64_t Hash = 14695981039346656037ULL;
+		for(int i = 0; i < Len; ++i)
+		{
+			Hash ^= pData[i];
+			Hash *= 1099511628211ULL;
+		}
+		return Hash == 0 ? 1ULL : Hash;
 	}
 
 	std::string TrimCopy(const char *pStr)
@@ -440,7 +469,10 @@ void CAClientMusicShare::OnInit()
 
 void CAClientMusicShare::OnConsoleInit()
 {
-	Console()->Register("ac_music_share", "s[player_name]", CFGFLAG_CLIENT, ConShare, this, "Invite an AClient friend to listen to your music (1-to-1)");
+	Console()->Register("ac_music_share", "s[player_name]", CFGFLAG_CLIENT, ConShare, this, "Invite an AClient friend to listen to your music (supports groups)");
+	Console()->Register("ac_music_share_friends", "", CFGFLAG_CLIENT, ConShareFriends, this, "Invite your friends with AClient in the current server to listen to your music");
+	Console()->Register("ac_music_room", "", CFGFLAG_CLIENT, ConRoom, this, "Create or show your shared music group room code");
+	Console()->Register("ac_music_join", "s[room_code]", CFGFLAG_CLIENT, ConJoin, this, "Join a shared music room by room code (e.g. MUS-1234)");
 	Console()->Register("ac_music_stop", "", CFGFLAG_CLIENT, ConStop, this, "Stop sharing or listening to shared music");
 	Console()->Register("ac_music_accept", "", CFGFLAG_CLIENT, ConAccept, this, "Accept pending shared music invite");
 	Console()->Register("ac_music_decline", "", CFGFLAG_CLIENT, ConDecline, this, "Decline pending shared music invite");
@@ -451,6 +483,21 @@ void CAClientMusicShare::OnConsoleInit()
 void CAClientMusicShare::ConShare(IConsole::IResult *pResult, void *pUserData)
 {
 	static_cast<CAClientMusicShare *>(pUserData)->InviteFriend(pResult->GetString(0));
+}
+
+void CAClientMusicShare::ConShareFriends(IConsole::IResult *pResult, void *pUserData)
+{
+	static_cast<CAClientMusicShare *>(pUserData)->InviteAClientFriends();
+}
+
+void CAClientMusicShare::ConRoom(IConsole::IResult *pResult, void *pUserData)
+{
+	static_cast<CAClientMusicShare *>(pUserData)->StartGroupRoom();
+}
+
+void CAClientMusicShare::ConJoin(IConsole::IResult *pResult, void *pUserData)
+{
+	static_cast<CAClientMusicShare *>(pUserData)->JoinRoomByCode(pResult->GetString(0));
 }
 
 void CAClientMusicShare::ConStop(IConsole::IResult *pResult, void *pUserData)
@@ -634,6 +681,157 @@ void CAClientMusicShare::SendMusicWhisper(const char *pTargetName, const char *p
 	GameClient()->m_Chat.SendChat(0, aCmd);
 }
 
+void CAClientMusicShare::EnqueueMusicWhisper(const char *pTargetName, const char *pPayload)
+{
+	if(!pTargetName || !pTargetName[0] || !pPayload || !pPayload[0])
+		return;
+
+	const int64_t Now = time_get();
+	const int64_t Spacing = (time_freq() * 55) / 100; // 550 ms anti-flood spacing
+	if(m_qPendingWhispers.empty() && Now >= m_NextWhisperSendTime)
+	{
+		SendMusicWhisper(pTargetName, pPayload);
+		m_NextWhisperSendTime = Now + Spacing;
+		return;
+	}
+
+	if(m_qPendingWhispers.size() >= (size_t)MAX_GROUP_PEERS)
+		return;
+	SQueuedWhisper Item;
+	str_copy(Item.m_aTarget, pTargetName);
+	str_copy(Item.m_aPayload, pPayload);
+	m_qPendingWhispers.push_back(Item);
+}
+
+void CAClientMusicShare::FlushPendingWhispers(int64_t Now)
+{
+	if(m_qPendingWhispers.empty() || Now < m_NextWhisperSendTime)
+		return;
+	const SQueuedWhisper Item = m_qPendingWhispers.front();
+	m_qPendingWhispers.pop_front();
+	SendMusicWhisper(Item.m_aTarget, Item.m_aPayload);
+	m_NextWhisperSendTime = Now + (time_freq() * 55) / 100;
+}
+
+int CAClientMusicShare::FindPeerIndexByName(const char *pName) const
+{
+	if(!pName || !pName[0])
+		return -1;
+	const uint32_t TargetHash = HashNameNocase(pName);
+	for(size_t i = 0; i < m_vPeers.size(); ++i)
+	{
+		if(m_vPeers[i].m_NameHash == TargetHash && str_comp_nocase(m_vPeers[i].m_aName, pName) == 0)
+			return (int)i;
+	}
+	return -1;
+}
+
+bool CAClientMusicShare::RemoveGroupPeerByName(const char *pName)
+{
+	const int Idx = FindPeerIndexByName(pName);
+	if(Idx < 0)
+		return false;
+	m_vPeers.erase(m_vPeers.begin() + Idx);
+	return true;
+}
+
+CAClientMusicShare::EPeerInviteStatus CAClientMusicShare::GetPeerStatusForName(const char *pName) const
+{
+	if((m_State != STATE_WAITING_ACCEPT && m_State != STATE_HOSTING) || m_vPeers.empty())
+		return PEER_NONE;
+	const int Idx = FindPeerIndexByName(pName);
+	if(Idx < 0)
+		return PEER_NONE;
+	return m_vPeers[(size_t)Idx].m_Accepted ? PEER_LISTENING : PEER_INVITED;
+}
+
+void CAClientMusicShare::UpdateGroupSummary()
+{
+	int AcceptedCount = 0;
+	int PendingCount = 0;
+	const char *pFirstAccepted = nullptr;
+	const char *pFirstPending = nullptr;
+
+	// Build cached counts & UI members line in a single pass with zero heap allocations
+	m_aGroupMembersLine[0] = '\0';
+	int LinePos = 0;
+	const int LineCap = (int)sizeof(m_aGroupMembersLine);
+	if(!m_vPeers.empty())
+	{
+		str_copy(m_aGroupMembersLine, "Grupo: ");
+		LinePos = str_length(m_aGroupMembersLine);
+	}
+
+	for(size_t i = 0; i < m_vPeers.size(); ++i)
+	{
+		const SGroupPeer &Peer = m_vPeers[i];
+		if(Peer.m_Accepted)
+		{
+			if(!pFirstAccepted)
+				pFirstAccepted = Peer.m_aName;
+			++AcceptedCount;
+		}
+		else
+		{
+			if(!pFirstPending)
+				pFirstPending = Peer.m_aName;
+			++PendingCount;
+		}
+		if(LinePos < LineCap - 1)
+		{
+			LinePos += str_format(m_aGroupMembersLine + LinePos, LineCap - LinePos, "%s%s%s",
+				(i > 0) ? ", " : "",
+				Peer.m_aName,
+				Peer.m_Accepted ? "" : " (inv)");
+		}
+	}
+
+	m_AcceptedPeerCount = AcceptedCount;
+	m_PendingPeerCount = PendingCount;
+
+	if(m_State == STATE_HOSTING)
+	{
+		if(AcceptedCount <= 0)
+		{
+			if(m_aRoomCode[0] != '\0')
+				str_format(m_aGroupSummary, sizeof(m_aGroupSummary), "Sala %s", m_aRoomCode);
+			else
+				str_copy(m_aGroupSummary, "Grupo");
+		}
+		else if(AcceptedCount == 1)
+		{
+			str_copy(m_aGroupSummary, pFirstAccepted);
+		}
+		else
+		{
+			str_format(m_aGroupSummary, sizeof(m_aGroupSummary), "%s (+%d)", pFirstAccepted, AcceptedCount - 1);
+		}
+		return;
+	}
+
+	if(m_State == STATE_WAITING_ACCEPT)
+	{
+		if(PendingCount <= 0)
+		{
+			if(m_aRoomCode[0] != '\0')
+				str_format(m_aGroupSummary, sizeof(m_aGroupSummary), "Sala %s", m_aRoomCode);
+			else
+				str_copy(m_aGroupSummary, "Grupo");
+		}
+		else if(PendingCount == 1)
+		{
+			str_copy(m_aGroupSummary, pFirstPending);
+		}
+		else
+		{
+			str_format(m_aGroupSummary, sizeof(m_aGroupSummary), "%s (+%d)", pFirstPending ? pFirstPending : "Grupo", PendingCount - 1);
+		}
+		return;
+	}
+
+	m_aGroupSummary[0] = '\0';
+}
+
 void CAClientMusicShare::SendControlPacket(uint8_t Type, uint64_t RoomHash)
 {
 	if(!m_Socket || !m_RelayAddrValid || RoomHash == 0)
@@ -653,6 +851,40 @@ void CAClientMusicShare::SendControlPacket(uint8_t Type, uint64_t RoomHash)
 		WriteHeader(aPacket, PKT_LEAVE, RoomHash, SenderId, m_Seq++);
 		net_udp_send(m_Socket, &m_RelayAddr, aPacket, HEADER_LEN);
 	}
+}
+
+void CAClientMusicShare::SendHostStopPacket()
+{
+	if(!m_Socket || !m_RelayAddrValid || m_RoomHash == 0)
+		return;
+
+	uint8_t aPacket[CTRL_TAG_PACKET_LEN] = {};
+	const uint32_t SenderId = (m_SessionToken << 8) | 1U;
+	WriteHeader(aPacket, PKT_VOICE, m_RoomHash, SenderId, 0);
+	aPacket[HEADER_LEN + 0] = 'A';
+	aPacket[HEADER_LEN + 1] = 'C';
+	aPacket[HEADER_LEN + 2] = 'S';
+	aPacket[HEADER_LEN + 3] = 'T';
+	// Send twice for UDP delivery reliability across all listeners
+	net_udp_send(m_Socket, &m_RelayAddr, aPacket, CTRL_TAG_PACKET_LEN);
+	net_udp_send(m_Socket, &m_RelayAddr, aPacket, CTRL_TAG_PACKET_LEN);
+}
+
+void CAClientMusicShare::SendListenerLeavePacket()
+{
+	if(!m_Socket || !m_RelayAddrValid || m_RoomHash == 0)
+		return;
+
+	uint8_t aPacket[LEAVE_TAG_PACKET_LEN] = {};
+	const uint32_t SenderId = (m_SessionToken << 8) | 1U;
+	WriteHeader(aPacket, PKT_VOICE, m_RoomHash, SenderId, 0);
+	aPacket[HEADER_LEN + 0] = 'A';
+	aPacket[HEADER_LEN + 1] = 'C';
+	aPacket[HEADER_LEN + 2] = 'L';
+	aPacket[HEADER_LEN + 3] = 'V';
+	WriteFixedStr(aPacket + HEADER_LEN + 4, NAME_FIELD_LEN, GetLocalPlayerName());
+	net_udp_send(m_Socket, &m_RelayAddr, aPacket, LEAVE_TAG_PACKET_LEN);
+	net_udp_send(m_Socket, &m_RelayAddr, aPacket, LEAVE_TAG_PACKET_LEN);
 }
 
 void CAClientMusicShare::SendMetadataPacket(bool Force)
@@ -681,7 +913,8 @@ void CAClientMusicShare::SendMetadataPacket(bool Force)
 	const bool Changed = str_comp(aTitle, m_aLastSentTitle) != 0 ||
 		str_comp(aArtist, m_aLastSentArtist) != 0 ||
 		Playing != m_LastSentPlaying;
-	if(!Force && !Changed && (Now - m_LastMetaSendTime) < time_freq() * 4)
+	const int64_t PeriodicInterval = Playing ? (time_freq() * 4) : (time_freq() * 8);
+	if(!Force && !Changed && (Now - m_LastMetaSendTime) < PeriodicInterval)
 		return;
 
 	str_copy(m_aLastSentTitle, aTitle);
@@ -689,7 +922,7 @@ void CAClientMusicShare::SendMetadataPacket(bool Force)
 	m_LastSentPlaying = Playing;
 	m_LastMetaSendTime = Now;
 
-	uint8_t aPacket[META_PACKET_LEN] = {};
+	uint8_t aPacket[META_PACKET_LEN_V2] = {};
 	const uint32_t SenderId = (m_SessionToken << 8) | 1U;
 	WriteHeader(aPacket, PKT_VOICE, m_RoomHash, SenderId, 0);
 	int Off = HEADER_LEN;
@@ -707,7 +940,58 @@ void CAClientMusicShare::SendMetadataPacket(bool Force)
 	Off += 4;
 	WriteU32LE(aPacket + Off, (uint32_t)std::clamp<int64_t>(DurMs, 0, 0x7FFFFFFF));
 	Off += 4;
+	WriteFixedStr(aPacket + Off, NAME_FIELD_LEN, GetLocalPlayerName());
+	Off += NAME_FIELD_LEN;
 	net_udp_send(m_Socket, &m_RelayAddr, aPacket, Off);
+}
+
+void CAClientMusicShare::StartGroupRoom()
+{
+	if(!GameClient())
+		return;
+
+	if(m_State == STATE_LISTENING)
+		StopSession(true);
+
+	if(m_State == STATE_WAITING_ACCEPT || m_State == STATE_HOSTING)
+	{
+		m_OpenRoom = true;
+		UpdateGroupSummary();
+		char aEcho[192];
+		str_format(aEcho, sizeof(aEcho), "[AClient Music] Sala grupal activa: %s (tus amigos pueden unirse con /ac_music_join %s)", m_aRoomCode, m_aRoomCode);
+		GameClient()->Echo(aEcho);
+		return;
+	}
+
+	const uint32_t RandNum = 1000U + (uint32_t)(((uint64_t)time_get() ^ (uint64_t)m_SessionToken) % 9000ULL);
+	str_format(m_aRoomCode, sizeof(m_aRoomCode), "MUS-%u", RandNum);
+	m_aPeerName[0] = '\0';
+	m_RoomHash = ComputeMusicRoomHash(m_aRoomCode);
+	m_State = STATE_WAITING_ACCEPT;
+	m_StateStartedAt = time_get();
+	m_LastPeerActivityAt = m_StateStartedAt;
+	m_LastKeepaliveTime = 0;
+	m_PeerSeenOnRelay = false;
+	m_OpenRoom = true;
+	m_vPeers.clear();
+	m_AcceptedPeerCount = 0;
+	m_PendingPeerCount = 0;
+	m_aGroupMembersLine[0] = '\0';
+	m_aRoomPeersLine[0] = '\0';
+	m_LastRoomPeersHash = 0;
+	m_LastPeerHousekeepingTime = m_StateStartedAt;
+	m_RoomOtherPeerCount = 0;
+	UpdateGroupSummary();
+
+	if(EnsureSocket())
+	{
+		SendControlPacket(PKT_KEEPALIVE, m_RoomHash);
+		m_LastKeepaliveTime = m_StateStartedAt;
+	}
+
+	char aEcho[192];
+	str_format(aEcho, sizeof(aEcho), "[AClient Music] Sala grupal creada: %s (tus amigos pueden unirse con /ac_music_join %s)", m_aRoomCode, m_aRoomCode);
+	GameClient()->Echo(aEcho);
 }
 
 void CAClientMusicShare::InviteFriend(const char *pTargetName)
@@ -718,22 +1002,78 @@ void CAClientMusicShare::InviteFriend(const char *pTargetName)
 
 	if(!Client() || Client()->State() != IClient::STATE_ONLINE)
 	{
-		GameClient()->Echo("[AClient Music] Conectate a un servidor para compartir musica con un amigo");
+		GameClient()->Echo("[AClient Music] Conectate a un servidor para invitar amigos (o crea una sala con /ac_music_room)");
 		return;
 	}
 
-	// Strict 1-to-1: stop any prior session before starting a new invite
-	if(m_State != STATE_IDLE)
+	const char *pMyName = GetLocalPlayerName();
+	if(pMyName && str_comp_nocase(Target.c_str(), pMyName) == 0)
+		return;
+
+	// If currently listening to someone else, leave first before hosting our own group
+	if(m_State == STATE_LISTENING)
 		StopSession(true);
 
-	const uint32_t RandNum = 1000U + (uint32_t)(((uint64_t)time_get() ^ (uint64_t)m_SessionToken) % 9000ULL);
-	str_format(m_aRoomCode, sizeof(m_aRoomCode), "MUS-%u", RandNum);
-	str_copy(m_aPeerName, Target.c_str());
-	m_RoomHash = ComputeMusicRoomHash(m_aRoomCode);
-	m_State = STATE_WAITING_ACCEPT;
-	m_StateStartedAt = time_get();
-	m_LastPeerActivityAt = m_StateStartedAt;
-	m_PeerSeenOnRelay = false;
+	const int64_t Now = time_get();
+	if(m_State == STATE_IDLE)
+	{
+		const uint32_t RandNum = 1000U + (uint32_t)(((uint64_t)Now ^ (uint64_t)m_SessionToken) % 9000ULL);
+		str_format(m_aRoomCode, sizeof(m_aRoomCode), "MUS-%u", RandNum);
+		m_aPeerName[0] = '\0';
+		m_RoomHash = ComputeMusicRoomHash(m_aRoomCode);
+		m_State = STATE_WAITING_ACCEPT;
+		m_StateStartedAt = Now;
+		m_LastPeerActivityAt = Now;
+		m_LastKeepaliveTime = 0;
+		m_PeerSeenOnRelay = false;
+		m_OpenRoom = false;
+		m_vPeers.clear();
+		m_AcceptedPeerCount = 0;
+		m_PendingPeerCount = 0;
+		m_aGroupMembersLine[0] = '\0';
+		m_aRoomPeersLine[0] = '\0';
+		m_LastRoomPeersHash = 0;
+		m_LastPeerHousekeepingTime = Now;
+		m_RoomOtherPeerCount = 0;
+		if(EnsureSocket())
+		{
+			SendControlPacket(PKT_KEEPALIVE, m_RoomHash);
+			m_LastKeepaliveTime = Now;
+		}
+	}
+
+	const int ExistingIdx = FindPeerIndexByName(Target.c_str());
+	if(ExistingIdx >= 0)
+	{
+		SGroupPeer &Peer = m_vPeers[(size_t)ExistingIdx];
+		if(Peer.m_Accepted)
+		{
+			char aEcho[160];
+			str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' ya esta escuchando tu musica", Peer.m_aName);
+			GameClient()->Echo(aEcho);
+			return;
+		}
+		Peer.m_InvitedAt = Now;
+		Peer.m_LastSeenAt = Now;
+	}
+	else
+	{
+		if((int)m_vPeers.size() >= MAX_GROUP_PEERS)
+		{
+			GameClient()->Echo("[AClient Music] Limite maximo del grupo alcanzado");
+			return;
+		}
+		SGroupPeer NewPeer;
+		str_copy(NewPeer.m_aName, Target.c_str());
+		NewPeer.m_NameHash = HashNameNocase(NewPeer.m_aName);
+		NewPeer.m_InvitedAt = Now;
+		NewPeer.m_LastSeenAt = Now;
+		NewPeer.m_Accepted = false;
+		NewPeer.m_OnRelay = false;
+		m_vPeers.push_back(NewPeer);
+	}
+
+	UpdateGroupSummary();
 
 	char aTitle[96] = {};
 	char aArtist[96] = {};
@@ -748,10 +1088,92 @@ void CAClientMusicShare::InviteFriend(const char *pTargetName)
 
 	char aPayload[MAX_CHAT_LENGTH];
 	str_format(aPayload, sizeof(aPayload), "INV %s | %s", m_aRoomCode, aTrackSummary);
-	SendMusicWhisper(m_aPeerName, aPayload);
+	EnqueueMusicWhisper(Target.c_str(), aPayload);
+
+	char aEcho[224];
+	if(m_State == STATE_HOSTING)
+		str_format(aEcho, sizeof(aEcho), "[AClient Music] Invitacion grupal enviada a '%s' (Sala %s)", Target.c_str(), m_aRoomCode);
+	else
+		str_format(aEcho, sizeof(aEcho), "[AClient Music] Invitacion enviada a '%s' (%s · Sala %s). Esperando aceptacion...", Target.c_str(), aTrackSummary, m_aRoomCode);
+	GameClient()->Echo(aEcho);
+}
+
+int CAClientMusicShare::InviteAClientFriends()
+{
+	if(!GameClient() || !Client() || Client()->State() != IClient::STATE_ONLINE)
+	{
+		if(GameClient())
+			GameClient()->Echo("[AClient Music] Conectate a un servidor para invitar amigos con AClient");
+		return 0;
+	}
+
+	const int Local0 = GameClient()->m_aLocalIds[0];
+	const int Local1 = GameClient()->m_aLocalIds[1];
+	int Invited = 0;
+	for(int i = 0; i < MAX_CLIENTS; ++i)
+	{
+		if(i == Local0 || i == Local1)
+			continue;
+		if(!GameClient()->m_aClients[i].m_Active || !GameClient()->m_aClients[i].m_IsAClient || !GameClient()->m_aClients[i].m_Friend || GameClient()->m_aClients[i].m_aName[0] == '\0')
+			continue;
+		if(GetPeerStatusForName(GameClient()->m_aClients[i].m_aName) != PEER_NONE)
+			continue;
+		InviteFriend(GameClient()->m_aClients[i].m_aName);
+		++Invited;
+	}
+	if(Invited == 0)
+		GameClient()->Echo("[AClient Music] No hay mas amigos con AClient para invitar en este servidor");
+	return Invited;
+}
+
+void CAClientMusicShare::JoinRoomByCode(const char *pRoomCode)
+{
+	std::string Code = TrimCopy(pRoomCode);
+	if(Code.empty() || !GameClient())
+		return;
+
+	for(char &Ch : Code)
+		Ch = (char)std::toupper((unsigned char)Ch);
+
+	// Allow typing just "4821" and normalize to "MUS-4821"
+	bool AllDigits = !Code.empty();
+	for(char Ch : Code)
+	{
+		if(!std::isdigit((unsigned char)Ch))
+		{
+			AllDigits = false;
+			break;
+		}
+	}
+	if(AllDigits)
+		Code = "MUS-" + Code;
+
+	if(m_State != STATE_IDLE)
+		StopSession(true);
+
+	str_copy(m_aRoomCode, Code.c_str());
+	str_copy(m_aPeerName, m_aRoomCode);
+	m_RoomHash = ComputeMusicRoomHash(m_aRoomCode);
+	m_State = STATE_LISTENING;
+	m_StateStartedAt = time_get();
+	m_LastPeerActivityAt = m_StateStartedAt;
+	m_PeerSeenOnRelay = false;
+	m_HostSenderId = 0;
+	m_HostSupportsGroupProtocol = false;
+	m_Muted = false;
+	m_RoomOtherPeerCount = 0;
+	m_aRoomPeersLine[0] = '\0';
+	m_LastRoomPeersHash = 0;
+
+	m_RemoteTrack = SRemoteTrackInfo{};
+	str_copy(m_RemoteTrack.m_aTitle, "Conectando a sala...");
+	m_RemoteTrack.m_Playing = true;
+	m_RemoteTrack.m_UpdatedAt = m_StateStartedAt;
+
+	StartListenerPlayback();
 
 	char aEcho[192];
-	str_format(aEcho, sizeof(aEcho), "[AClient Music] Invitacion enviada a '%s' (%s). Esperando aceptacion...", m_aPeerName, aTrackSummary);
+	str_format(aEcho, sizeof(aEcho), "[AClient Music] Uniendose a la sala grupal '%s'...", m_aRoomCode);
 	GameClient()->Echo(aEcho);
 }
 
@@ -814,10 +1236,14 @@ bool CAClientMusicShare::OnMusicWhisperInvite(int ClientId, int Team, const char
 		if(RoomStr.empty())
 			return true;
 
+		// Ignore duplicate invite if already listening to this exact room
+		if(m_State == STATE_LISTENING && str_comp(RoomStr.c_str(), m_aRoomCode) == 0)
+			return true;
+
 		str_copy(m_aPendingInviteFrom, aSenderName[0] ? aSenderName : "Amigo");
 		str_copy(m_aPendingInviteRoom, RoomStr.c_str());
 		str_copy(m_aPendingInviteTrack, TrackStr.c_str());
-		m_PendingInviteExpiresAt = time_get() + time_freq() * 120;
+		m_PendingInviteExpiresAt = time_get() + time_freq() * INVITE_TTL_SECONDS;
 
 		char aEcho[224];
 		str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' quiere compartirte su musica (%s). Toca ESC en la isla de musica o usa /ac_music_accept",
@@ -829,11 +1255,46 @@ bool CAClientMusicShare::OnMusicWhisperInvite(int ClientId, int Team, const char
 	if(str_startswith(pCmd, "ACC "))
 	{
 		const std::string RoomStr = TrimCopy(pCmd + 4);
-		if(m_State == STATE_WAITING_ACCEPT && str_comp(RoomStr.c_str(), m_aRoomCode) == 0)
+		if((m_State == STATE_WAITING_ACCEPT || m_State == STATE_HOSTING) && str_comp(RoomStr.c_str(), m_aRoomCode) == 0)
 		{
-			if(aSenderName[0] != '\0')
-				str_copy(m_aPeerName, aSenderName);
-			StartHostStreaming();
+			const int64_t Now = time_get();
+			const char *pJoiner = aSenderName[0] ? aSenderName : "Amigo";
+			const int Idx = FindPeerIndexByName(pJoiner);
+			bool WasAlreadyAccepted = false;
+			if(Idx >= 0)
+			{
+				WasAlreadyAccepted = m_vPeers[(size_t)Idx].m_Accepted;
+				m_vPeers[(size_t)Idx].m_Accepted = true;
+				m_vPeers[(size_t)Idx].m_LastSeenAt = Now;
+			}
+			else if((int)m_vPeers.size() < MAX_GROUP_PEERS)
+			{
+				SGroupPeer NewPeer;
+				str_copy(NewPeer.m_aName, pJoiner);
+				NewPeer.m_NameHash = HashNameNocase(NewPeer.m_aName);
+				NewPeer.m_InvitedAt = Now;
+				NewPeer.m_LastSeenAt = Now;
+				NewPeer.m_Accepted = true;
+				NewPeer.m_OnRelay = false;
+				m_vPeers.push_back(NewPeer);
+			}
+			m_LastPeerActivityAt = Now;
+			UpdateGroupSummary();
+
+			if(m_State == STATE_WAITING_ACCEPT)
+			{
+				StartHostStreaming();
+			}
+			else
+			{
+				SendMetadataPacket(true);
+				if(!WasAlreadyAccepted)
+				{
+					char aEcho[192];
+					str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' se unio al grupo (%d oyentes)", pJoiner, GetAcceptedPeerCount());
+					GameClient()->Echo(aEcho);
+				}
+			}
 		}
 		return true;
 	}
@@ -841,12 +1302,18 @@ bool CAClientMusicShare::OnMusicWhisperInvite(int ClientId, int Team, const char
 	if(str_startswith(pCmd, "DEC "))
 	{
 		const std::string RoomStr = TrimCopy(pCmd + 4);
-		if(m_State == STATE_WAITING_ACCEPT && str_comp(RoomStr.c_str(), m_aRoomCode) == 0)
+		if((m_State == STATE_WAITING_ACCEPT || m_State == STATE_HOSTING) && str_comp(RoomStr.c_str(), m_aRoomCode) == 0)
 		{
+			const char *pDecliner = aSenderName[0] ? aSenderName : "Amigo";
+			RemoveGroupPeerByName(pDecliner);
+			UpdateGroupSummary();
+
 			char aEcho[160];
-			str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' rechazo la invitacion de musica", m_aPeerName);
+			str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' rechazo la invitacion de musica", pDecliner);
 			GameClient()->Echo(aEcho);
-			StopSession(false);
+
+			if(m_State == STATE_WAITING_ACCEPT && m_vPeers.empty() && !m_OpenRoom)
+				StopSession(false);
 		}
 		return true;
 	}
@@ -856,13 +1323,37 @@ bool CAClientMusicShare::OnMusicWhisperInvite(int ClientId, int Team, const char
 		const std::string RoomStr = TrimCopy(pCmd + 4);
 		if(m_State != STATE_IDLE && (RoomStr.empty() || str_comp(RoomStr.c_str(), m_aRoomCode) == 0))
 		{
-			char aEcho[160];
 			if(m_State == STATE_LISTENING)
+			{
+				char aEcho[160];
 				str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' dejo de compartir su musica", m_aPeerName);
+				GameClient()->Echo(aEcho);
+				StopSession(false);
+			}
 			else
-				str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' dejo de escuchar tu musica", m_aPeerName);
-			GameClient()->Echo(aEcho);
-			StopSession(false);
+			{
+				const char *pLeaver = aSenderName[0] ? aSenderName : "Amigo";
+				const bool Removed = RemoveGroupPeerByName(pLeaver);
+				UpdateGroupSummary();
+				if(Removed)
+				{
+					char aEcho[160];
+					str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' dejo de escuchar tu musica", pLeaver);
+					GameClient()->Echo(aEcho);
+				}
+
+				if(m_State == STATE_HOSTING && GetAcceptedPeerCount() == 0)
+				{
+					if(GetPendingPeerCount() > 0 || m_OpenRoom)
+						RevertToWaitingAccept();
+					else
+						StopSession(false);
+				}
+				else if(m_State == STATE_WAITING_ACCEPT && m_vPeers.empty() && !m_OpenRoom)
+				{
+					StopSession(false);
+				}
+			}
 		}
 		return true;
 	}
@@ -902,7 +1393,12 @@ void CAClientMusicShare::AcceptPendingInvite()
 	m_StateStartedAt = time_get();
 	m_LastPeerActivityAt = m_StateStartedAt;
 	m_PeerSeenOnRelay = false;
+	m_HostSenderId = 0;
+	m_HostSupportsGroupProtocol = false;
 	m_Muted = false;
+	m_RoomOtherPeerCount = 0;
+	m_aRoomPeersLine[0] = '\0';
+	m_LastRoomPeersHash = 0;
 
 	// Seed initial remote track title from invite text before first ACMT arrives
 	m_RemoteTrack = SRemoteTrackInfo{};
@@ -928,7 +1424,7 @@ void CAClientMusicShare::AcceptPendingInvite()
 	if(GameClient())
 	{
 		char aEcho[192];
-		str_format(aEcho, sizeof(aEcho), "[AClient Music] Escuchando musica con '%s'", m_aPeerName);
+		str_format(aEcho, sizeof(aEcho), "[AClient Music] Escuchando musica con '%s' (Sala %s)", m_aPeerName, m_aRoomCode);
 		GameClient()->Echo(aEcho);
 	}
 }
@@ -947,13 +1443,50 @@ void CAClientMusicShare::DeclinePendingInvite()
 	m_PendingInviteExpiresAt = 0;
 }
 
+void CAClientMusicShare::RevertToWaitingAccept()
+{
+	StopHostStreaming();
+	m_State = STATE_WAITING_ACCEPT;
+	m_StateStartedAt = time_get();
+	m_LastPeerActivityAt = m_StateStartedAt;
+	m_PeerSeenOnRelay = false;
+	m_LastRoomPeersHash = 0;
+	UpdateGroupSummary();
+	if(GameClient())
+	{
+		char aEcho[192];
+		str_format(aEcho, sizeof(aEcho), "[AClient Music] Sin oyentes activos; sala %s sigue abierta esperando amigos", m_aRoomCode);
+		GameClient()->Echo(aEcho);
+	}
+}
+
 void CAClientMusicShare::StopSession(bool NotifyPeer)
 {
-	if(NotifyPeer && m_State != STATE_IDLE && m_aPeerName[0] != '\0' && m_aRoomCode[0] != '\0')
+	if(NotifyPeer && m_State != STATE_IDLE && m_aRoomCode[0] != '\0')
 	{
-		char aPayload[64];
-		str_format(aPayload, sizeof(aPayload), "STOP %s", m_aRoomCode);
-		SendMusicWhisper(m_aPeerName, aPayload);
+		if(m_State == STATE_LISTENING)
+		{
+			SendListenerLeavePacket();
+			// Only send legacy /w STOP whisper if host didn't send ACMT v2 group protocol (zero chat spam for groups!)
+			if(!m_HostSupportsGroupProtocol && m_aPeerName[0] != '\0' && str_comp(m_aPeerName, m_aRoomCode) != 0)
+			{
+				char aPayload[64];
+				str_format(aPayload, sizeof(aPayload), "STOP %s", m_aRoomCode);
+				SendMusicWhisper(m_aPeerName, aPayload);
+			}
+		}
+		else if(m_State == STATE_HOSTING || m_State == STATE_WAITING_ACCEPT)
+		{
+			// Single relay broadcast terminates all listeners in the group with zero chat spam
+			SendHostStopPacket();
+			// Backward compatibility for single-peer older clients when only 1 peer is tracked
+			if(m_vPeers.size() == 1 && m_vPeers[0].m_aName[0] != '\0')
+			{
+				char aPayload[64];
+				str_format(aPayload, sizeof(aPayload), "STOP %s", m_aRoomCode);
+				SendMusicWhisper(m_vPeers[0].m_aName, aPayload);
+			}
+		}
 	}
 
 	StopHostStreaming();
@@ -963,8 +1496,21 @@ void CAClientMusicShare::StopSession(bool NotifyPeer)
 	m_State = STATE_IDLE;
 	m_aRoomCode[0] = '\0';
 	m_aPeerName[0] = '\0';
+	m_aGroupSummary[0] = '\0';
+	m_aGroupMembersLine[0] = '\0';
+	m_aRoomPeersLine[0] = '\0';
 	m_RoomHash = 0;
 	m_PeerSeenOnRelay = false;
+	m_HostSenderId = 0;
+	m_HostSupportsGroupProtocol = false;
+	m_OpenRoom = false;
+	m_AcceptedPeerCount = 0;
+	m_PendingPeerCount = 0;
+	m_RoomOtherPeerCount = 0;
+	m_LastRoomPeersHash = 0;
+	m_LastPeerHousekeepingTime = 0;
+	m_vPeers.clear();
+	m_qPendingWhispers.clear();
 	m_LastMetaPollTime = 0;
 	m_RemoteTrack = SRemoteTrackInfo{};
 	m_aVisBars.fill(0.0f);
@@ -1015,16 +1561,18 @@ void CAClientMusicShare::StartHostStreaming()
 	m_aLastSentTitle[0] = '\0';
 	m_aLastSentArtist[0] = '\0';
 	m_Seq = 1;
+	UpdateGroupSummary();
 
 	SendControlPacket(PKT_KEEPALIVE, m_RoomHash);
+	m_LastKeepaliveTime = m_StateStartedAt;
 	SendMetadataPacket(true);
 
 	m_CaptureThread = std::thread(&CAClientMusicShare::CaptureThreadMain, this);
 
 	if(GameClient())
 	{
-		char aEcho[192];
-		str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' acepto! Transmitiendo tu musica en estereo.", m_aPeerName);
+		char aEcho[224];
+		str_format(aEcho, sizeof(aEcho), "[AClient Music] Transmitiendo tu musica en estereo a %s (Sala %s). Podes seguir invitando amigos!", m_aGroupSummary, m_aRoomCode);
 		GameClient()->Echo(aEcho);
 	}
 }
@@ -1473,34 +2021,257 @@ void CAClientMusicShare::PollIncomingPackets(int64_t Now)
 
 		if(PktType == PKT_ROOM_PEERS && Bytes >= HEADER_LEN + 1)
 		{
+			const uint64_t PayloadHash = HashBytes64(pData + HEADER_LEN, Bytes - HEADER_LEN);
+			// O(1) steady-state fast path: skip all parsing & loops when room membership hasn't changed
+			if(PayloadHash == m_LastRoomPeersHash && m_State != STATE_WAITING_ACCEPT)
+			{
+				if(m_State == STATE_HOSTING && m_RoomOtherPeerCount > 0)
+				{
+					m_PeerSeenOnRelay = true;
+					m_LastPeerActivityAt = Now;
+				}
+				else if(m_State == STATE_LISTENING && m_RoomOtherPeerCount > 0)
+				{
+					m_PeerSeenOnRelay = true;
+					m_LastPeerActivityAt = Now;
+				}
+				continue;
+			}
+			m_LastRoomPeersHash = PayloadHash;
+
 			const int Count = pData[HEADER_LEN];
-			int OtherPeers = 0;
+			struct SRelayPeerInfo
+			{
+				uint32_t m_Sid;
+				uint32_t m_NameHash;
+				char m_aName[NAME_FIELD_LEN + 1];
+			};
+			// Fixed stack buffer: zero heap allocations per keepalive / peer change
+			SRelayPeerInfo aRelayPeers[MAX_GROUP_PEERS];
+			int RelayPeerCount = 0;
 			const int Expected = HEADER_LEN + 1 + Count * (4 + NAME_FIELD_LEN);
 			if(Count >= 0 && Bytes >= Expected)
 			{
-				for(int p = 0; p < Count; ++p)
+				const int ClampedCount = std::min(Count, MAX_GROUP_PEERS);
+				for(int p = 0; p < ClampedCount; ++p)
 				{
-					const uint32_t PeerSid = ReadU32LE(pData + HEADER_LEN + 1 + p * (4 + NAME_FIELD_LEN));
-					if((PeerSid >> 8) != m_SessionToken)
-						++OtherPeers;
+					const int EntryOff = HEADER_LEN + 1 + p * (4 + NAME_FIELD_LEN);
+					const uint32_t PeerSid = ReadU32LE(pData + EntryOff);
+					if((PeerSid >> 8) == m_SessionToken)
+						continue;
+					SRelayPeerInfo &Info = aRelayPeers[RelayPeerCount++];
+					Info.m_Sid = PeerSid;
+					ReadFixedStr(Info.m_aName, sizeof(Info.m_aName), pData + EntryOff + 4, NAME_FIELD_LEN);
+					Info.m_NameHash = HashNameNocase(Info.m_aName);
 				}
 			}
-			if(OtherPeers > 0)
+
+			m_RoomOtherPeerCount = RelayPeerCount;
+			m_aRoomPeersLine[0] = '\0';
+			if(RelayPeerCount > 0)
 			{
-				m_PeerSeenOnRelay = true;
-				m_LastPeerActivityAt = Now;
-			}
-			else if(m_PeerSeenOnRelay && m_State == STATE_HOSTING)
-			{
-				// Listener disconnected from relay
-				if(GameClient())
+				str_copy(m_aRoomPeersLine, "En sala: ");
+				int LinePos = str_length(m_aRoomPeersLine);
+				const int LineCap = (int)sizeof(m_aRoomPeersLine);
+				bool FirstName = true;
+				for(int r = 0; r < RelayPeerCount && LinePos < LineCap - 1; ++r)
 				{
-					char aEcho[160];
-					str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' se desconecto de la musica compartida", m_aPeerName);
-					GameClient()->Echo(aEcho);
+					if(aRelayPeers[r].m_aName[0] == '\0')
+						continue;
+					LinePos += str_format(m_aRoomPeersLine + LinePos, LineCap - LinePos, "%s%s", FirstName ? "" : ", ", aRelayPeers[r].m_aName);
+					FirstName = false;
 				}
-				StopSession(false);
-				return;
+				if(FirstName)
+					m_aRoomPeersLine[0] = '\0';
+			}
+
+			if(m_State == STATE_WAITING_ACCEPT)
+			{
+				if(RelayPeerCount > 0)
+				{
+					for(int r = 0; r < RelayPeerCount; ++r)
+					{
+						const SRelayPeerInfo &Rp = aRelayPeers[r];
+						const char *pName = Rp.m_aName[0] ? Rp.m_aName : "Oyente";
+						int Idx = FindPeerIndexByName(pName);
+						if(Idx >= 0)
+						{
+							m_vPeers[(size_t)Idx].m_Accepted = true;
+							m_vPeers[(size_t)Idx].m_OnRelay = true;
+							m_vPeers[(size_t)Idx].m_SenderId = Rp.m_Sid;
+							m_vPeers[(size_t)Idx].m_LastSeenAt = Now;
+						}
+						else if((int)m_vPeers.size() < MAX_GROUP_PEERS)
+						{
+							SGroupPeer NewPeer;
+							str_copy(NewPeer.m_aName, pName);
+							NewPeer.m_NameHash = HashNameNocase(NewPeer.m_aName);
+							NewPeer.m_SenderId = Rp.m_Sid;
+							NewPeer.m_InvitedAt = Now;
+							NewPeer.m_LastSeenAt = Now;
+							NewPeer.m_Accepted = true;
+							NewPeer.m_OnRelay = true;
+							m_vPeers.push_back(NewPeer);
+						}
+					}
+					m_PeerSeenOnRelay = true;
+					m_LastPeerActivityAt = Now;
+					UpdateGroupSummary();
+					StartHostStreaming();
+				}
+			}
+			else if(m_State == STATE_HOSTING)
+			{
+				bool NewPeerOnRelay = false;
+				for(int r = 0; r < RelayPeerCount; ++r)
+				{
+					const SRelayPeerInfo &Rp = aRelayPeers[r];
+					int Idx = -1;
+					for(size_t i = 0; i < m_vPeers.size(); ++i)
+					{
+						if(m_vPeers[i].m_SenderId != 0 && m_vPeers[i].m_SenderId == Rp.m_Sid)
+						{
+							Idx = (int)i;
+							break;
+						}
+					}
+					if(Idx < 0 && Rp.m_aName[0] != '\0')
+						Idx = FindPeerIndexByName(Rp.m_aName);
+
+					if(Idx >= 0)
+					{
+						const bool WasOnRelay = m_vPeers[(size_t)Idx].m_OnRelay;
+						m_vPeers[(size_t)Idx].m_Accepted = true;
+						m_vPeers[(size_t)Idx].m_OnRelay = true;
+						m_vPeers[(size_t)Idx].m_SenderId = Rp.m_Sid;
+						m_vPeers[(size_t)Idx].m_LastSeenAt = Now;
+						if(!WasOnRelay)
+							NewPeerOnRelay = true;
+					}
+					else if((int)m_vPeers.size() < MAX_GROUP_PEERS)
+					{
+						SGroupPeer NewPeer;
+						str_copy(NewPeer.m_aName, Rp.m_aName[0] ? Rp.m_aName : "Oyente");
+						NewPeer.m_NameHash = HashNameNocase(NewPeer.m_aName);
+						NewPeer.m_SenderId = Rp.m_Sid;
+						NewPeer.m_InvitedAt = Now;
+						NewPeer.m_LastSeenAt = Now;
+						NewPeer.m_Accepted = true;
+						NewPeer.m_OnRelay = true;
+						m_vPeers.push_back(NewPeer);
+						NewPeerOnRelay = true;
+						if(GameClient())
+						{
+							char aEcho[192];
+							str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' se unio al grupo (%d oyentes)", NewPeer.m_aName, m_AcceptedPeerCount + 1);
+							GameClient()->Echo(aEcho);
+						}
+					}
+				}
+
+				// Remove peers that were previously seen on relay and are now gone
+				for(auto It = m_vPeers.begin(); It != m_vPeers.end();)
+				{
+					if(It->m_OnRelay)
+					{
+						bool StillHere = false;
+						for(int r = 0; r < RelayPeerCount; ++r)
+						{
+							const SRelayPeerInfo &Rp = aRelayPeers[r];
+							if((It->m_SenderId != 0 && Rp.m_Sid == It->m_SenderId) ||
+								(Rp.m_aName[0] != '\0' && Rp.m_NameHash == It->m_NameHash && str_comp_nocase(Rp.m_aName, It->m_aName) == 0))
+							{
+								StillHere = true;
+								break;
+							}
+						}
+						if(!StillHere)
+						{
+							if(GameClient())
+							{
+								char aEcho[160];
+								str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' salio de la musica compartida", It->m_aName);
+								GameClient()->Echo(aEcho);
+							}
+							It = m_vPeers.erase(It);
+							continue;
+						}
+					}
+					++It;
+				}
+
+				if(RelayPeerCount > 0)
+				{
+					m_PeerSeenOnRelay = true;
+					m_LastPeerActivityAt = Now;
+				}
+				UpdateGroupSummary();
+				if(NewPeerOnRelay)
+					SendMetadataPacket(true);
+
+				if(RelayPeerCount == 0 && m_AcceptedPeerCount == 0 && m_PeerSeenOnRelay)
+				{
+					if(m_PendingPeerCount > 0 || m_OpenRoom)
+					{
+						RevertToWaitingAccept();
+					}
+					else
+					{
+						if(GameClient())
+							GameClient()->Echo("[AClient Music] Todos los oyentes se desconectaron, transmision detenida");
+						StopSession(false);
+					}
+					return;
+				}
+			}
+			else if(m_State == STATE_LISTENING)
+			{
+				if(m_HostSenderId != 0)
+				{
+					bool HostPresent = false;
+					for(int r = 0; r < RelayPeerCount; ++r)
+					{
+						if(aRelayPeers[r].m_Sid == m_HostSenderId)
+						{
+							HostPresent = true;
+							break;
+						}
+					}
+					if(HostPresent)
+					{
+						m_PeerSeenOnRelay = true;
+						m_LastPeerActivityAt = Now;
+					}
+					else if(m_PeerSeenOnRelay)
+					{
+						if(GameClient())
+						{
+							char aEcho[160];
+							str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' se desconecto de la musica compartida", m_aPeerName);
+							GameClient()->Echo(aEcho);
+						}
+						StopSession(false);
+						return;
+					}
+				}
+				else if(RelayPeerCount > 0)
+				{
+					m_PeerSeenOnRelay = true;
+					m_LastPeerActivityAt = Now;
+					if(str_comp(m_aPeerName, m_aRoomCode) == 0 && RelayPeerCount == 1 && aRelayPeers[0].m_aName[0] != '\0')
+						str_copy(m_aPeerName, aRelayPeers[0].m_aName);
+				}
+				else if(m_PeerSeenOnRelay)
+				{
+					if(GameClient())
+					{
+						char aEcho[160];
+						str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' se desconecto de la musica compartida", m_aPeerName);
+						GameClient()->Echo(aEcho);
+					}
+					StopSession(false);
+					return;
+				}
 			}
 			continue;
 		}
@@ -1511,15 +2282,71 @@ void CAClientMusicShare::PollIncomingPackets(int64_t Now)
 		if(PktType != PKT_VOICE || Bytes < HEADER_LEN + 4)
 			continue;
 
-		m_PeerSeenOnRelay = true;
-		m_LastPeerActivityAt = Now;
+		// Host stop broadcast ("ACST") - instant group shutdown
+		if(Bytes >= CTRL_TAG_PACKET_LEN && std::memcmp(pData + HEADER_LEN, "ACST", 4) == 0)
+		{
+			if(m_State == STATE_LISTENING)
+			{
+				if(GameClient())
+				{
+					char aEcho[160];
+					str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' dejo de compartir su musica", m_aPeerName);
+					GameClient()->Echo(aEcho);
+				}
+				StopSession(false);
+				return;
+			}
+			continue;
+		}
+
+		// Listener leave notification ("ACLV") - only removes that listener from host's group
+		if(Bytes >= LEAVE_TAG_PACKET_LEN && std::memcmp(pData + HEADER_LEN, "ACLV", 4) == 0)
+		{
+			if(m_State == STATE_HOSTING || m_State == STATE_WAITING_ACCEPT)
+			{
+				char aLeaverName[NAME_FIELD_LEN + 1] = {};
+				ReadFixedStr(aLeaverName, sizeof(aLeaverName), pData + HEADER_LEN + 4, NAME_FIELD_LEN);
+				bool Removed = false;
+				char aDisplay[MAX_NAME_LENGTH] = {};
+				for(auto It = m_vPeers.begin(); It != m_vPeers.end(); ++It)
+				{
+					if((It->m_SenderId != 0 && It->m_SenderId == SenderId) ||
+						(aLeaverName[0] != '\0' && str_comp_nocase(It->m_aName, aLeaverName) == 0))
+					{
+						str_copy(aDisplay, It->m_aName);
+						m_vPeers.erase(It);
+						Removed = true;
+						break;
+					}
+				}
+				UpdateGroupSummary();
+				if(Removed && GameClient())
+				{
+					char aEcho[160];
+					str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' dejo de escuchar tu musica", aDisplay[0] ? aDisplay : (aLeaverName[0] ? aLeaverName : "Oyente"));
+					GameClient()->Echo(aEcho);
+				}
+				if(m_State == STATE_HOSTING && GetAcceptedPeerCount() == 0)
+				{
+					if(GetPendingPeerCount() > 0 || m_OpenRoom)
+						RevertToWaitingAccept();
+					else
+						StopSession(false);
+					return;
+				}
+			}
+			continue;
+		}
 
 		if(m_State != STATE_LISTENING)
 			continue;
 
-		// Metadata packet ("ACMT")
+		// Metadata packet ("ACMT" V1 or V2 with HostName)
 		if(Bytes >= META_PACKET_LEN && std::memcmp(pData + HEADER_LEN, "ACMT", 4) == 0)
 		{
+			m_HostSenderId = SenderId;
+			m_PeerSeenOnRelay = true;
+			m_LastPeerActivityAt = Now;
 			int Off = HEADER_LEN + 4;
 			ReadFixedStr(m_RemoteTrack.m_aTitle, sizeof(m_RemoteTrack.m_aTitle), pData + Off, META_TITLE_LEN);
 			Off += META_TITLE_LEN;
@@ -1529,6 +2356,15 @@ void CAClientMusicShare::PollIncomingPackets(int64_t Now)
 			m_RemoteTrack.m_PositionMs = (int64_t)ReadU32LE(pData + Off);
 			Off += 4;
 			m_RemoteTrack.m_DurationMs = (int64_t)ReadU32LE(pData + Off);
+			Off += 4;
+			if(Bytes >= META_PACKET_LEN_V2)
+			{
+				m_HostSupportsGroupProtocol = true;
+				char aHost[NAME_FIELD_LEN + 1] = {};
+				ReadFixedStr(aHost, sizeof(aHost), pData + Off, NAME_FIELD_LEN);
+				if(aHost[0] != '\0')
+					str_copy(m_aPeerName, aHost);
+			}
 			m_RemoteTrack.m_UpdatedAt = Now;
 			continue;
 		}
@@ -1536,6 +2372,9 @@ void CAClientMusicShare::PollIncomingPackets(int64_t Now)
 		// Stereo Opus audio packet ("ACMS")
 		if(Bytes > HEADER_LEN + 4 && std::memcmp(pData + HEADER_LEN, "ACMS", 4) == 0 && m_pDecoder)
 		{
+			m_HostSenderId = SenderId;
+			m_PeerSeenOnRelay = true;
+			m_LastPeerActivityAt = Now;
 			const int OpusLen = Bytes - (HEADER_LEN + 4);
 			if(OpusLen <= 0 || OpusLen > MAX_OPUS_BYTES)
 				continue;
@@ -1673,23 +2512,10 @@ void CAClientMusicShare::OnUpdate()
 	const int64_t Now = time_get();
 	const int64_t Freq = time_freq();
 
-	if(m_State == STATE_WAITING_ACCEPT)
-	{
-		if((Now - m_StateStartedAt) >= Freq * 120)
-		{
-			if(GameClient())
-			{
-				char aEcho[160];
-				str_format(aEcho, sizeof(aEcho), "[AClient Music] La invitacion a '%s' expiro", m_aPeerName);
-				GameClient()->Echo(aEcho);
-			}
-			StopSession(false);
-		}
-		return;
-	}
+	FlushPendingWhispers(Now);
 
-	// 5s steady-state keepalive (3x safety margin vs 15s relay timeout)
-	if((Now - m_LastKeepaliveTime) >= Freq * 5)
+	// 2.5s steady-state keepalive (~14.8 B/s, >2.4x safety margin vs 6s relay PEER_TIMEOUT)
+	if(m_Socket && m_RelayAddrValid && (Now - m_LastKeepaliveTime) >= (Freq * 5) / 2)
 	{
 		SendControlPacket(PKT_KEEPALIVE, m_RoomHash);
 		m_LastKeepaliveTime = Now;
@@ -1699,21 +2525,86 @@ void CAClientMusicShare::OnUpdate()
 	if(m_State == STATE_IDLE)
 		return;
 
+	if(m_State == STATE_WAITING_ACCEPT)
+	{
+		// O(1) hot path: run peer expiration housekeeping only once per second
+		if((Now - m_LastPeerHousekeepingTime) >= Freq)
+		{
+			m_LastPeerHousekeepingTime = Now;
+			bool Changed = false;
+			for(auto It = m_vPeers.begin(); It != m_vPeers.end();)
+			{
+				if(!It->m_Accepted && (Now - It->m_InvitedAt) >= Freq * INVITE_TTL_SECONDS)
+				{
+					if(GameClient())
+					{
+						char aEcho[160];
+						str_format(aEcho, sizeof(aEcho), "[AClient Music] La invitacion a '%s' expiro", It->m_aName);
+						GameClient()->Echo(aEcho);
+					}
+					It = m_vPeers.erase(It);
+					Changed = true;
+					continue;
+				}
+				++It;
+			}
+			if(Changed)
+				UpdateGroupSummary();
+
+			const bool OpenRoomExpired = m_OpenRoom && (Now - m_StateStartedAt) >= Freq * 300;
+			if(m_vPeers.empty() && (!m_OpenRoom || OpenRoomExpired))
+			{
+				if(OpenRoomExpired && GameClient())
+					GameClient()->Echo("[AClient Music] La sala grupal expiro por inactividad");
+				StopSession(false);
+			}
+		}
+		return;
+	}
+
 	if(m_State == STATE_HOSTING)
 	{
+		// O(1) hot path: run peer expiration housekeeping only once per second
+		if((Now - m_LastPeerHousekeepingTime) >= Freq)
+		{
+			m_LastPeerHousekeepingTime = Now;
+			bool Changed = false;
+			for(auto It = m_vPeers.begin(); It != m_vPeers.end();)
+			{
+				if(!It->m_Accepted && (Now - It->m_InvitedAt) >= Freq * INVITE_TTL_SECONDS)
+				{
+					It = m_vPeers.erase(It);
+					Changed = true;
+					continue;
+				}
+				if(It->m_Accepted && !It->m_OnRelay && (Now - It->m_LastSeenAt) >= Freq * 20)
+				{
+					It = m_vPeers.erase(It);
+					Changed = true;
+					continue;
+				}
+				++It;
+			}
+			if(Changed)
+				UpdateGroupSummary();
+		}
+
 		SendMetadataPacket(false);
 		PumpHostAudio(Now);
-		// Auto-stop if listener never connected within 20s or timed out
+
 		const int64_t Timeout = m_PeerSeenOnRelay ? (Freq * 16) : (Freq * 20);
-		if((Now - m_LastPeerActivityAt) >= Timeout)
+		if(m_AcceptedPeerCount == 0 || (Now - m_LastPeerActivityAt) >= Timeout)
 		{
-			if(GameClient())
+			if(m_PendingPeerCount > 0 || m_OpenRoom)
 			{
-				char aEcho[160];
-				str_format(aEcho, sizeof(aEcho), "[AClient Music] '%s' se desconecto, transmision detenida", m_aPeerName);
-				GameClient()->Echo(aEcho);
+				RevertToWaitingAccept();
 			}
-			StopSession(false);
+			else
+			{
+				if(GameClient())
+					GameClient()->Echo("[AClient Music] Todos los oyentes se desconectaron, transmision detenida");
+				StopSession(false);
+			}
 		}
 	}
 	else if(m_State == STATE_LISTENING)
@@ -1735,7 +2626,8 @@ void CAClientMusicShare::OnUpdate()
 
 void CAClientMusicShare::OnStateChange(int NewState, int OldState)
 {
-	if(NewState != IClient::STATE_ONLINE && m_State == STATE_WAITING_ACCEPT)
+	// Keep active rooms/groups alive across server switches; only drop unanswered non-open whisper invites
+	if(NewState != IClient::STATE_ONLINE && m_State == STATE_WAITING_ACCEPT && !m_OpenRoom)
 		StopSession(false);
 }
 

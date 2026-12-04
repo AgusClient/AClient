@@ -4338,13 +4338,24 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 	else if(ListeningShared)
 	{
 		const auto &Remote = MusicShare.GetRemoteTrack();
+		const int ExtraListeners = std::max(0, MusicShare.GetRoomPeerCount() - 1);
 		OverrideSnapshot.m_Valid = true;
 		OverrideSnapshot.m_Title = Remote.m_aTitle[0] ? Remote.m_aTitle : "Musica en vivo";
-		char aSharedArtist[160];
-		if(Remote.m_aArtist[0] != '\0')
-			str_format(aSharedArtist, sizeof(aSharedArtist), "Con %s - %s", MusicShare.GetPeerName(), Remote.m_aArtist);
+		char aSharedArtist[180];
+		if(ExtraListeners > 0)
+		{
+			if(Remote.m_aArtist[0] != '\0')
+				str_format(aSharedArtist, sizeof(aSharedArtist), "Con %s (+%d) - %s", MusicShare.GetPeerName(), ExtraListeners, Remote.m_aArtist);
+			else
+				str_format(aSharedArtist, sizeof(aSharedArtist), "Con %s (+%d)", MusicShare.GetPeerName(), ExtraListeners);
+		}
 		else
-			str_format(aSharedArtist, sizeof(aSharedArtist), "Con %s", MusicShare.GetPeerName());
+		{
+			if(Remote.m_aArtist[0] != '\0')
+				str_format(aSharedArtist, sizeof(aSharedArtist), "Con %s - %s", MusicShare.GetPeerName(), Remote.m_aArtist);
+			else
+				str_format(aSharedArtist, sizeof(aSharedArtist), "Con %s", MusicShare.GetPeerName());
+		}
 		OverrideSnapshot.m_Artist = aSharedArtist;
 		OverrideSnapshot.m_DurationMs = Remote.m_DurationMs;
 		OverrideSnapshot.m_PositionMs = Remote.m_PositionMs;
@@ -4945,8 +4956,12 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 			TopRow.VSplitRight(6.0f, &TopRow, nullptr);
 
 			const bool Muted = MusicShare.IsMuted();
-			char aStatus[96];
-			str_format(aStatus, sizeof(aStatus), "Con %s", MusicShare.GetPeerName());
+			const int ExtraListeners = std::max(0, MusicShare.GetRoomPeerCount() - 1);
+			char aStatus[112];
+			if(ExtraListeners > 0)
+				str_format(aStatus, sizeof(aStatus), "Con %s (+%d)", MusicShare.GetPeerName(), ExtraListeners);
+			else
+				str_format(aStatus, sizeof(aStatus), "Con %s", MusicShare.GetPeerName());
 			TextRender()->TextColor(Muted ? ColorRGBA(0.86f, 0.52f, 0.52f, 0.96f) : ColorRGBA(0.45f, 0.92f, 0.72f, 1.0f));
 			SLabelProperties StProps;
 			StProps.m_MaxWidth = TopRow.w;
@@ -5040,57 +5055,98 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 			Ui()->DoLabel(&VolPctRect, aVolPct, 9.5f, TEXTALIGN_MR);
 			TextRender()->TextColor(TextRender()->DefaultTextColor());
 		}
-		else if(MusicShare.IsHosting() || MusicShare.IsWaitingAccept())
-		{
-			s_EscShareDropdownOpen = false;
-			const float BoxW = std::max(UiViewRect.w, 250.0f);
-			const float BoxH = 24.0f;
-			CUIRect Bar(std::clamp(StripCenterX - BoxW * 0.5f, 6.0f, std::max(6.0f, UiScreen.w - BoxW - 6.0f)), StripTopY, BoxW, BoxH);
-			if(IsPointInsideRect(Bar, UiMousePos, 2.0f))
-				ShareOverlayHovered = true;
-			if(CursorOverlapsUiRect(Bar, 2.0f))
-				ShareOverlayCursorOverlap = true;
-
-			Bar.Draw(ColorRGBA(0.08f, 0.14f, 0.22f, 0.90f), IGraphics::CORNER_ALL, 5.0f);
-			CUIRect Inner = Bar;
-			Inner.Margin(3.0f, &Inner);
-			CUIRect StopBtn;
-			Inner.VSplitRight(64.0f, &Inner, &StopBtn);
-			Inner.VSplitRight(6.0f, &Inner, nullptr);
-
-			char aStatus[112];
-			if(MusicShare.IsWaitingAccept())
-				str_format(aStatus, sizeof(aStatus), "Esperando a %s...", MusicShare.GetPeerName());
-			else if(MusicShare.GetCaptureStatus() == CAClientMusicShare::CAPTURE_SEARCHING)
-				str_format(aStatus, sizeof(aStatus), "Con %s (sin audio)", MusicShare.GetPeerName());
-			else
-				str_format(aStatus, sizeof(aStatus), "Compartiendo a %s", MusicShare.GetPeerName());
-
-			TextRender()->TextColor(MusicShare.IsWaitingAccept() ? ColorRGBA(0.95f, 0.85f, 0.45f, 1.0f) : ColorRGBA(0.42f, 0.95f, 0.62f, 1.0f));
-			SLabelProperties StProps;
-			StProps.m_MaxWidth = Inner.w;
-			StProps.m_EllipsisAtEnd = true;
-			Ui()->DoLabel(&Inner, aStatus, 10.5f, TEXTALIGN_ML, StProps);
-			TextRender()->TextColor(TextRender()->DefaultTextColor());
-
-			if(DrawPillBtn(StopBtn, MusicShare.IsWaitingAccept() ? Localize("Cancelar") : Localize("Detener"), ColorRGBA(0.76f, 0.22f, 0.22f, 0.90f), 10.0f))
-				MusicShare.StopSession(true);
-		}
 		else
 		{
-			const float BtnW = std::min(std::max(UiViewRect.w * 0.72f, 142.0f), 190.0f);
-			const float BtnH = 20.0f;
-			CUIRect ShareBtn(std::clamp(StripCenterX - BtnW * 0.5f, 6.0f, std::max(6.0f, UiScreen.w - BtnW - 6.0f)), StripTopY, BtnW, BtnH);
-			if(CursorOverlapsUiRect(ShareBtn, 2.0f))
-				ShareOverlayCursorOverlap = true;
-			if(DrawPillBtn(ShareBtn, s_EscShareDropdownOpen ? Localize("Cerrar lista") : Localize("Compartir musica"), s_EscShareDropdownOpen ? ColorRGBA(0.16f, 0.36f, 0.54f, 0.92f) : ColorRGBA(0.10f, 0.18f, 0.28f, 0.88f), 10.5f))
-				s_EscShareDropdownOpen = !s_EscShareDropdownOpen;
+			float DropTopY = StripTopY;
+			float DropMinW = 220.0f;
+
+			if(MusicShare.IsHosting() || MusicShare.IsWaitingAccept())
+			{
+				const float BoxW = std::max(UiViewRect.w, 305.0f);
+				const float BoxH = 26.0f;
+				CUIRect Bar(std::clamp(StripCenterX - BoxW * 0.5f, 6.0f, std::max(6.0f, UiScreen.w - BoxW - 6.0f)), StripTopY, BoxW, BoxH);
+				DropTopY = Bar.y + Bar.h + 3.0f;
+				DropMinW = std::max(DropMinW, BoxW * 0.85f);
+				if(IsPointInsideRect(Bar, UiMousePos, 2.0f))
+					ShareOverlayHovered = true;
+				if(CursorOverlapsUiRect(Bar, 2.0f))
+					ShareOverlayCursorOverlap = true;
+
+				Bar.Draw(ColorRGBA(0.08f, 0.14f, 0.22f, 0.92f), IGraphics::CORNER_ALL, 5.0f);
+				CUIRect Inner = Bar;
+				Inner.Margin(3.0f, &Inner);
+				CUIRect StopBtn, CopyBtn, AddBtn;
+				Inner.VSplitRight(58.0f, &Inner, &StopBtn);
+				Inner.VSplitRight(4.0f, &Inner, nullptr);
+				Inner.VSplitRight(56.0f, &Inner, &AddBtn);
+				Inner.VSplitRight(4.0f, &Inner, nullptr);
+				Inner.VSplitRight(46.0f, &Inner, &CopyBtn);
+				Inner.VSplitRight(6.0f, &Inner, nullptr);
+
+				char aStatus[128];
+				const int Accepted = MusicShare.GetAcceptedPeerCount();
+				const int Pending = MusicShare.GetPendingPeerCount();
+				if(MusicShare.IsWaitingAccept())
+				{
+					if(Pending > 0)
+						str_format(aStatus, sizeof(aStatus), "Esperando a %s (%s)", MusicShare.GetPeerName(), MusicShare.GetRoomCode());
+					else
+						str_format(aStatus, sizeof(aStatus), "Sala %s abierta", MusicShare.GetRoomCode());
+				}
+				else if(MusicShare.GetCaptureStatus() == CAClientMusicShare::CAPTURE_SEARCHING)
+				{
+					str_format(aStatus, sizeof(aStatus), "Con %s (sin audio)", MusicShare.GetPeerName());
+				}
+				else if(Accepted > 1)
+				{
+					str_format(aStatus, sizeof(aStatus), "Grupo: %s (%s)", MusicShare.GetPeerName(), MusicShare.GetRoomCode());
+				}
+				else
+				{
+					str_format(aStatus, sizeof(aStatus), "A %s (%s)", MusicShare.GetPeerName(), MusicShare.GetRoomCode());
+				}
+
+				TextRender()->TextColor(MusicShare.IsWaitingAccept() ? ColorRGBA(0.95f, 0.85f, 0.45f, 1.0f) : ColorRGBA(0.42f, 0.95f, 0.62f, 1.0f));
+				SLabelProperties StProps;
+				StProps.m_MaxWidth = Inner.w;
+				StProps.m_EllipsisAtEnd = true;
+				Ui()->DoLabel(&Inner, aStatus, 10.0f, TEXTALIGN_ML, StProps);
+				TextRender()->TextColor(TextRender()->DefaultTextColor());
+
+				if(DrawPillBtn(CopyBtn, Localize("Codigo"), ColorRGBA(0.18f, 0.30f, 0.46f, 0.90f), 9.4f))
+				{
+					Input()->SetClipboardText(MusicShare.GetRoomCode());
+					char aClipMsg[128];
+					str_format(aClipMsg, sizeof(aClipMsg), "[AClient Music] Codigo de sala copiado: %s", MusicShare.GetRoomCode());
+					GameClient()->Echo(aClipMsg);
+				}
+				if(DrawPillBtn(AddBtn, s_EscShareDropdownOpen ? Localize("Cerrar") : Localize("+ Invitar"), s_EscShareDropdownOpen ? ColorRGBA(0.18f, 0.44f, 0.68f, 0.94f) : ColorRGBA(0.16f, 0.50f, 0.38f, 0.90f), 9.5f))
+					s_EscShareDropdownOpen = !s_EscShareDropdownOpen;
+				if(DrawPillBtn(StopBtn, MusicShare.IsWaitingAccept() ? Localize("Cancelar") : Localize("Detener"), ColorRGBA(0.76f, 0.22f, 0.22f, 0.90f), 9.6f))
+				{
+					s_EscShareDropdownOpen = false;
+					MusicShare.StopSession(true);
+				}
+			}
+			else
+			{
+				const float BtnW = std::min(std::max(UiViewRect.w * 0.72f, 154.0f), 205.0f);
+				const float BtnH = 20.0f;
+				CUIRect ShareBtn(std::clamp(StripCenterX - BtnW * 0.5f, 6.0f, std::max(6.0f, UiScreen.w - BtnW - 6.0f)), StripTopY, BtnW, BtnH);
+				DropTopY = ShareBtn.y + ShareBtn.h + 3.0f;
+				DropMinW = std::max(DropMinW, BtnW);
+				if(CursorOverlapsUiRect(ShareBtn, 2.0f))
+					ShareOverlayCursorOverlap = true;
+				if(DrawPillBtn(ShareBtn, s_EscShareDropdownOpen ? Localize("Cerrar lista") : Localize("Compartir musica"), s_EscShareDropdownOpen ? ColorRGBA(0.16f, 0.36f, 0.54f, 0.92f) : ColorRGBA(0.10f, 0.18f, 0.28f, 0.88f), 10.5f))
+					s_EscShareDropdownOpen = !s_EscShareDropdownOpen;
+			}
 
 			if(s_EscShareDropdownOpen)
 			{
 				// O(1) scan over active clients only when dropdown is actually open
 				int aAClientIds[MAX_CLIENTS];
 				int AClientCount = 0;
+				int UninvitedFriendsCount = 0;
 				const int Local0 = GameClient()->m_aLocalIds[0];
 				const int Local1 = GameClient()->m_aLocalIds[1];
 				for(int i = 0; i < MAX_CLIENTS; ++i)
@@ -5098,14 +5154,18 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 					if(i == Local0 || i == Local1)
 						continue;
 					if(GameClient()->m_aClients[i].m_Active && GameClient()->m_aClients[i].m_IsAClient && GameClient()->m_aClients[i].m_aName[0] != '\0')
+					{
 						aAClientIds[AClientCount++] = i;
+						if(GameClient()->m_aClients[i].m_Friend && MusicShare.GetPeerStatusForName(GameClient()->m_aClients[i].m_aName) == CAClientMusicShare::PEER_NONE)
+							++UninvitedFriendsCount;
+					}
 				}
 
-				const int MaxRows = std::min(AClientCount, 8);
+				const int MaxRows = std::min(AClientCount, 10);
 				const float RowH = 22.0f;
-				const float DropW = std::max(BtnW, 200.0f);
-				const float DropH = (MaxRows > 0) ? (22.0f + (float)MaxRows * RowH + 6.0f) : 44.0f;
-				CUIRect DropBox(std::clamp(StripCenterX - DropW * 0.5f, 6.0f, std::max(6.0f, UiScreen.w - DropW - 6.0f)), ShareBtn.y + ShareBtn.h + 3.0f, DropW, DropH);
+				const float DropW = std::max(DropMinW, 235.0f);
+				const float DropH = (MaxRows > 0) ? (24.0f + (float)MaxRows * RowH + 6.0f) : 46.0f;
+				CUIRect DropBox(std::clamp(StripCenterX - DropW * 0.5f, 6.0f, std::max(6.0f, UiScreen.w - DropW - 6.0f)), DropTopY, DropW, DropH);
 				if(IsPointInsideRect(DropBox, UiMousePos, 2.0f))
 					ShareOverlayHovered = true;
 				if(CursorOverlapsUiRect(DropBox, 2.0f))
@@ -5116,10 +5176,20 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 				DropInner.Margin(5.0f, &DropInner);
 
 				CUIRect Header;
-				DropInner.HSplitTop(15.0f, &Header, &DropInner);
+				DropInner.HSplitTop(17.0f, &Header, &DropInner);
 				DropInner.HSplitTop(3.0f, nullptr, &DropInner);
+
+				CUIRect HeaderLabel = Header;
+				if(UninvitedFriendsCount >= 1)
+				{
+					CUIRect InviteFriendsBtn;
+					HeaderLabel.VSplitRight(78.0f, &HeaderLabel, &InviteFriendsBtn);
+					HeaderLabel.VSplitRight(4.0f, &HeaderLabel, nullptr);
+					if(DrawPillBtn(InviteFriendsBtn, Localize("Inv. amigos"), ColorRGBA(0.18f, 0.52f, 0.36f, 0.92f), 9.2f))
+						MusicShare.InviteAClientFriends();
+				}
 				TextRender()->TextColor(0.62f, 0.76f, 0.92f, 1.0f);
-				Ui()->DoLabel(&Header, Localize("Usuarios con AClient:"), 9.8f, TEXTALIGN_ML);
+				Ui()->DoLabel(&HeaderLabel, Localize("Grupo AClient:"), 9.8f, TEXTALIGN_ML);
 				TextRender()->TextColor(TextRender()->DefaultTextColor());
 
 				if(AClientCount == 0)
@@ -5136,10 +5206,25 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 						DropInner.HSplitTop(RowH - 2.0f, &Row, &DropInner);
 						DropInner.HSplitTop(2.0f, nullptr, &DropInner);
 						const char *pUserName = GameClient()->m_aClients[aAClientIds[r]].m_aName;
-						if(DrawPillBtn(Row, pUserName, ColorRGBA(0.12f, 0.22f, 0.34f, 0.85f), 10.5f))
+						const auto PeerStatus = MusicShare.GetPeerStatusForName(pUserName);
+
+						if(PeerStatus == CAClientMusicShare::PEER_LISTENING)
 						{
-							MusicShare.InviteFriend(pUserName);
-							s_EscShareDropdownOpen = false;
+							char aRowLabel[64];
+							str_format(aRowLabel, sizeof(aRowLabel), "%s  [Escuchando]", pUserName);
+							DrawPillBtn(Row, aRowLabel, ColorRGBA(0.14f, 0.44f, 0.28f, 0.88f), 10.0f);
+						}
+						else if(PeerStatus == CAClientMusicShare::PEER_INVITED)
+						{
+							char aRowLabel[64];
+							str_format(aRowLabel, sizeof(aRowLabel), "%s  [Invitado]", pUserName);
+							if(DrawPillBtn(Row, aRowLabel, ColorRGBA(0.42f, 0.34f, 0.14f, 0.88f), 10.0f))
+								MusicShare.InviteFriend(pUserName);
+						}
+						else
+						{
+							if(DrawPillBtn(Row, pUserName, ColorRGBA(0.12f, 0.22f, 0.34f, 0.85f), 10.3f))
+								MusicShare.InviteFriend(pUserName);
 						}
 					}
 				}

@@ -7532,12 +7532,12 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		DoLine_KeyReader(Column, s_MusicNextReader, s_MusicNextClear, TCLocalize("Siguiente cancion"), "ac_music_next");
 	}
 
-	// Compartir Musica en vivo (1 a 1 entre usuarios con AClient)
+	// Compartir Musica en vivo (Grupo / 1 a 1 entre usuarios con AClient)
 	{
 		CAClientMusicShare &MusicShare = GameClient()->m_AClientMusicShare;
 		Column.HSplitTop(MarginSmall, nullptr, &Column);
 		Column.HSplitTop(LineSize, &Label, &Column);
-		Ui()->DoLabel(&Label, TCLocalize("Compartir Musica (1 a 1 con AClient):"), FontSize, TEXTALIGN_ML);
+		Ui()->DoLabel(&Label, TCLocalize("Compartir Musica (Grupo con AClient):"), FontSize, TEXTALIGN_ML);
 
 		// Volumen musica compartida + Mute
 		Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
@@ -7554,18 +7554,29 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		// Estado actual
 		Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
 		Column.HSplitTop(LineSize, &Button, &Column);
-		char aShareStatus[144];
+		char aShareStatus[180];
 		if(MusicShare.IsListening())
 		{
-			str_format(aShareStatus, sizeof(aShareStatus), "Estado: Escuchando con %s (%s)", MusicShare.GetPeerName(), MusicShare.GetRemoteTrack().m_aTitle[0] ? MusicShare.GetRemoteTrack().m_aTitle : "En vivo");
+			const int TotalInGroup = MusicShare.GetRoomPeerCount() + 1;
+			const char *pTrack = MusicShare.GetRemoteTrack().m_aTitle[0] ? MusicShare.GetRemoteTrack().m_aTitle : "En vivo";
+			if(TotalInGroup > 2)
+				str_format(aShareStatus, sizeof(aShareStatus), "Estado: Escuchando con %s (%d en grupo) - %s", MusicShare.GetPeerName(), TotalInGroup, pTrack);
+			else
+				str_format(aShareStatus, sizeof(aShareStatus), "Estado: Escuchando con %s (%s)", MusicShare.GetPeerName(), pTrack);
 			TextRender()->TextColor(0.40f, 0.95f, 0.65f, 0.98f);
 		}
 		else if(MusicShare.IsHosting())
 		{
+			const int Accepted = MusicShare.GetAcceptedPeerCount();
 			if(MusicShare.GetCaptureStatus() == CAClientMusicShare::CAPTURE_SEARCHING)
 			{
 				str_format(aShareStatus, sizeof(aShareStatus), "Estado: Conectado con %s (abre Spotify/YouTube)", MusicShare.GetPeerName());
 				TextRender()->TextColor(0.95f, 0.85f, 0.45f, 0.98f);
+			}
+			else if(Accepted > 1)
+			{
+				str_format(aShareStatus, sizeof(aShareStatus), "Estado: Compartiendo en grupo a %s (%d oyentes)", MusicShare.GetPeerName(), Accepted);
+				TextRender()->TextColor(0.40f, 0.95f, 0.55f, 0.98f);
 			}
 			else
 			{
@@ -7575,7 +7586,10 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		}
 		else if(MusicShare.IsWaitingAccept())
 		{
-			str_format(aShareStatus, sizeof(aShareStatus), "Estado: Esperando que %s acepte...", MusicShare.GetPeerName());
+			if(MusicShare.GetPendingPeerCount() > 0)
+				str_format(aShareStatus, sizeof(aShareStatus), "Estado: Esperando que %s acepte (Sala %s)...", MusicShare.GetPeerName(), MusicShare.GetRoomCode());
+			else
+				str_format(aShareStatus, sizeof(aShareStatus), "Estado: Sala grupal %s abierta (esperando amigos...)", MusicShare.GetRoomCode());
 			TextRender()->TextColor(0.95f, 0.85f, 0.45f, 0.98f);
 		}
 		else
@@ -7619,26 +7633,95 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 				MusicShare.DeclinePendingInvite();
 		}
 
-		// Boton principal: Compartir musica (desplegable con usuarios de AClient) o Detener / Salir
-		static bool s_MenuShareDropdownOpen = false;
+		// Controles de sala grupal (codigo / unirse / copiar / detener)
+		static CLineInputBuffered<32> s_MusicRoomInput;
+		static CButtonContainer s_BtnMusicJoinRoom, s_BtnMusicCreateRoom, s_BtnMusicCopyRoom, s_BtnStopMusicShare;
 		if(!MusicShare.IsIdle())
 		{
-			s_MenuShareDropdownOpen = false;
 			Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
 			Column.HSplitTop(LineSize, &Button, &Column);
-			static CButtonContainer s_BtnStopMusicShare;
+			CUIRect CodeLabel, CopyBtn, StopBtn;
+			Button.VSplitRight(116.0f, &CodeLabel, &StopBtn);
+			CodeLabel.VSplitRight(4.0f, &CodeLabel, nullptr);
+			CodeLabel.VSplitRight(78.0f, &CodeLabel, &CopyBtn);
+			CodeLabel.VSplitRight(4.0f, &CodeLabel, nullptr);
+
+			char aRoomTxt[64];
+			str_format(aRoomTxt, sizeof(aRoomTxt), "Sala: %s", MusicShare.GetRoomCode());
+			TextRender()->TextColor(0.75f, 0.88f, 1.0f, 0.95f);
+			Ui()->DoLabel(&CodeLabel, aRoomTxt, FontSize * 0.86f, TEXTALIGN_ML);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+
+			if(DoButton_Menu(&s_BtnMusicCopyRoom, TCLocalize("Copiar"), 0, &CopyBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, ColorRGBA(0.22f, 0.44f, 0.72f, 0.85f)))
+			{
+				Input()->SetClipboardText(MusicShare.GetRoomCode());
+				char aClip[128];
+				str_format(aClip, sizeof(aClip), "[AClient Music] Codigo de sala copiado: %s", MusicShare.GetRoomCode());
+				GameClient()->Echo(aClip);
+			}
+
 			const char *pStopLbl = MusicShare.IsListening()
 				? TCLocalize("Dejar de escuchar")
-				: (MusicShare.IsWaitingAccept() ? TCLocalize("Cancelar invitacion") : TCLocalize("Dejar de compartir"));
-			if(DoButton_Menu(&s_BtnStopMusicShare, pStopLbl, 0, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, ColorRGBA(0.80f, 0.26f, 0.26f, 0.85f)))
+				: (MusicShare.IsWaitingAccept() ? TCLocalize("Cancelar sala") : TCLocalize("Dejar de compartir"));
+			if(DoButton_Menu(&s_BtnStopMusicShare, pStopLbl, 0, &StopBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, ColorRGBA(0.80f, 0.26f, 0.26f, 0.85f)))
 				MusicShare.StopSession(true);
+
+			// Resumen de integrantes del grupo (O(1) cacheado, 0 allocs por frame)
+			const char *pMembersText = MusicShare.GetGroupMembersText();
+			if(pMembersText && pMembersText[0] != '\0' &&
+				(MusicShare.IsHosting() || MusicShare.IsWaitingAccept() || MusicShare.GetRoomPeerCount() > 1))
+			{
+				Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+				Column.HSplitTop(LineSize * 0.85f, &Button, &Column);
+				TextRender()->TextColor(MusicShare.IsListening() ? ColorRGBA(0.74f, 0.86f, 0.94f, 0.92f) : ColorRGBA(0.74f, 0.86f, 0.78f, 0.92f));
+				SLabelProperties MemP;
+				MemP.m_MaxWidth = Button.w;
+				MemP.m_EllipsisAtEnd = true;
+				Ui()->DoLabel(&Button, pMembersText, FontSize * 0.80f, TEXTALIGN_ML, MemP);
+				TextRender()->TextColor(TextRender()->DefaultTextColor());
+			}
+		}
+		else
+		{
+			// Unirse por codigo de sala o crear sala abierta (funciona incluso entre distintos servidores)
+			Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+			Column.HSplitTop(LineSize, &Button, &Column);
+			CUIRect BoxRect, JoinBtn, CreateBtn;
+			Button.VSplitRight(78.0f, &BoxRect, &CreateBtn);
+			BoxRect.VSplitRight(4.0f, &BoxRect, nullptr);
+			BoxRect.VSplitRight(60.0f, &BoxRect, &JoinBtn);
+			BoxRect.VSplitRight(4.0f, &BoxRect, nullptr);
+
+			s_MusicRoomInput.SetEmptyText(TCLocalize("Codigo sala (ej. MUS-1234)..."));
+			Ui()->DoEditBox(&s_MusicRoomInput, &BoxRect, FontSize * 0.84f);
+
+			const bool RoomEnter = s_MusicRoomInput.IsActive() && (Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER) || Input()->KeyPress(KEY_RETURN) || Input()->KeyPress(KEY_KP_ENTER));
+			if(DoButton_Menu(&s_BtnMusicJoinRoom, TCLocalize("Unirse"), 0, &JoinBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, ColorRGBA(0.25f, 0.58f, 0.90f, 0.82f)) || RoomEnter)
+			{
+				if(s_MusicRoomInput.GetString()[0] != '\0')
+					MusicShare.JoinRoomByCode(s_MusicRoomInput.GetString());
+			}
+			if(DoButton_Menu(&s_BtnMusicCreateRoom, TCLocalize("Crear sala"), 0, &CreateBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, ColorRGBA(0.24f, 0.65f, 0.42f, 0.85f)))
+			{
+				MusicShare.StartGroupRoom();
+			}
+		}
+
+		// Desplegable de usuarios con AClient (disponible tanto en IDLE como mientras ya compartis en grupo)
+		static bool s_MenuShareDropdownOpen = false;
+		if(MusicShare.IsListening())
+		{
+			s_MenuShareDropdownOpen = false;
 		}
 		else
 		{
 			Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
 			Column.HSplitTop(LineSize, &Button, &Column);
 			static CButtonContainer s_BtnToggleAClientList;
-			if(DoButton_Menu(&s_BtnToggleAClientList, s_MenuShareDropdownOpen ? TCLocalize("Ocultar usuarios con AClient") : TCLocalize("Compartir musica (elegir usuario AClient)"), s_MenuShareDropdownOpen ? 1 : 0, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, ColorRGBA(0.20f, 0.48f, 0.78f, 0.85f)))
+			const char *pToggleLbl = s_MenuShareDropdownOpen
+				? TCLocalize("Ocultar usuarios con AClient")
+				: (MusicShare.IsIdle() ? TCLocalize("Compartir musica (invitar grupo AClient)") : TCLocalize("+ Invitar mas amigos con AClient"));
+			if(DoButton_Menu(&s_BtnToggleAClientList, pToggleLbl, s_MenuShareDropdownOpen ? 1 : 0, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, ColorRGBA(0.20f, 0.48f, 0.78f, 0.85f)))
 				s_MenuShareDropdownOpen = !s_MenuShareDropdownOpen;
 
 			if(s_MenuShareDropdownOpen)
@@ -7648,33 +7731,66 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 					Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
 					Column.HSplitTop(LineSize, &Button, &Column);
 					TextRender()->TextColor(0.70f, 0.72f, 0.78f, 0.88f);
-					Ui()->DoLabel(&Button, TCLocalize("Entra a un servidor para ver usuarios con AClient."), FontSize * 0.84f, TEXTALIGN_ML);
+					Ui()->DoLabel(&Button, TCLocalize("Entra a un servidor para ver usuarios con AClient (o usa Crear sala)."), FontSize * 0.82f, TEXTALIGN_ML);
 					TextRender()->TextColor(TextRender()->DefaultTextColor());
 				}
 				else
 				{
 					static CButtonContainer s_aMusicShareUserBtns[MAX_CLIENTS];
+					static CButtonContainer s_BtnInviteFriendsMusic;
 					const int Local0 = GameClient()->m_aLocalIds[0];
 					const int Local1 = GameClient()->m_aLocalIds[1];
+					int aAClientIds[MAX_CLIENTS];
 					int Found = 0;
+					int UninvitedFriends = 0;
 					for(int i = 0; i < MAX_CLIENTS; ++i)
 					{
 						if(i == Local0 || i == Local1)
 							continue;
 						if(!GameClient()->m_aClients[i].m_Active || !GameClient()->m_aClients[i].m_IsAClient || GameClient()->m_aClients[i].m_aName[0] == '\0')
 							continue;
+						aAClientIds[Found++] = i;
+						if(GameClient()->m_aClients[i].m_Friend && MusicShare.GetPeerStatusForName(GameClient()->m_aClients[i].m_aName) == CAClientMusicShare::PEER_NONE)
+							++UninvitedFriends;
+					}
+
+					if(UninvitedFriends >= 1)
+					{
+						Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+						Column.HSplitTop(LineSize, &Button, &Column);
+						char aInvFriendsLbl[64];
+						str_format(aInvFriendsLbl, sizeof(aInvFriendsLbl), "Invitar amigos (%d con AClient)", UninvitedFriends);
+						if(DoButton_Menu(&s_BtnInviteFriendsMusic, aInvFriendsLbl, 0, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, ColorRGBA(0.20f, 0.62f, 0.42f, 0.88f)))
+							MusicShare.InviteAClientFriends();
+					}
+
+					for(int idx = 0; idx < Found; ++idx)
+					{
+						const int i = aAClientIds[idx];
+						const char *pUserName = GameClient()->m_aClients[i].m_aName;
+						const auto PeerStatus = MusicShare.GetPeerStatusForName(pUserName);
+
 						Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
 						Column.HSplitTop(LineSize, &Button, &Column);
 						CUIRect NameR, ShareBtn;
-						Button.VSplitRight(76.0f, &NameR, &ShareBtn);
+						Button.VSplitRight(84.0f, &NameR, &ShareBtn);
 						NameR.VSplitRight(4.0f, &NameR, nullptr);
-						Ui()->DoLabel(&NameR, GameClient()->m_aClients[i].m_aName, FontSize * 0.86f, TEXTALIGN_ML);
-						if(DoButton_Menu(&s_aMusicShareUserBtns[i], TCLocalize("Compartir"), 0, &ShareBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, ColorRGBA(0.24f, 0.65f, 0.42f, 0.85f)))
+						Ui()->DoLabel(&NameR, pUserName, FontSize * 0.86f, TEXTALIGN_ML);
+
+						if(PeerStatus == CAClientMusicShare::PEER_LISTENING)
 						{
-							MusicShare.InviteFriend(GameClient()->m_aClients[i].m_aName);
-							s_MenuShareDropdownOpen = false;
+							DoButton_Menu(&s_aMusicShareUserBtns[i], TCLocalize("Escuchando"), 0, &ShareBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, ColorRGBA(0.18f, 0.52f, 0.32f, 0.88f));
 						}
-						++Found;
+						else if(PeerStatus == CAClientMusicShare::PEER_INVITED)
+						{
+							if(DoButton_Menu(&s_aMusicShareUserBtns[i], TCLocalize("Reenviar"), 0, &ShareBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, ColorRGBA(0.56f, 0.44f, 0.16f, 0.88f)))
+								MusicShare.InviteFriend(pUserName);
+						}
+						else
+						{
+							if(DoButton_Menu(&s_aMusicShareUserBtns[i], TCLocalize("Invitar"), 0, &ShareBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, ColorRGBA(0.24f, 0.65f, 0.42f, 0.85f)))
+								MusicShare.InviteFriend(pUserName);
+						}
 					}
 					if(Found == 0)
 					{

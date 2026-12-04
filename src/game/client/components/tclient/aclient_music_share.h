@@ -9,7 +9,10 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <deque>
+#include <string>
 #include <thread>
+#include <vector>
 
 struct OpusEncoder;
 struct OpusDecoder;
@@ -55,6 +58,24 @@ public:
 		int64_t m_UpdatedAt = 0;
 	};
 
+	struct SGroupPeer
+	{
+		char m_aName[MAX_NAME_LENGTH] = {};
+		uint32_t m_NameHash = 0;
+		uint32_t m_SenderId = 0;
+		int64_t m_InvitedAt = 0;
+		int64_t m_LastSeenAt = 0;
+		bool m_Accepted = false;
+		bool m_OnRelay = false;
+	};
+
+	enum EPeerInviteStatus
+	{
+		PEER_NONE = 0,
+		PEER_INVITED = 1,
+		PEER_LISTENING = 2,
+	};
+
 	int Sizeof() const override { return sizeof(*this); }
 	void OnInit() override;
 	void OnConsoleInit() override;
@@ -69,14 +90,18 @@ public:
 	bool IsListening() const { return m_State == STATE_LISTENING; }
 	ECaptureStatus GetCaptureStatus() const { return (ECaptureStatus)m_CaptureStatus.load(std::memory_order_relaxed); }
 
-	const char *GetPeerName() const { return m_aPeerName; }
+	const char *GetPeerName() const { return (m_State == STATE_LISTENING) ? m_aPeerName : m_aGroupSummary; }
+	const char *GetHostName() const { return m_aPeerName; }
 	const char *GetRoomCode() const { return m_aRoomCode; }
 	bool IsMuted() const { return m_Muted; }
 	void SetMuted(bool Muted) { m_Muted = Muted; }
 	void ToggleMute() { m_Muted = !m_Muted; }
 
-	// 1-to-1 invite & session control
+	// Group & 1-to-1 invite & session control
 	void InviteFriend(const char *pTargetName);
+	int InviteAClientFriends();
+	void StartGroupRoom();
+	void JoinRoomByCode(const char *pRoomCode);
 	bool OnMusicWhisperInvite(int ClientId, int Team, const char *pLine);
 	bool HasPendingInvite() const;
 	const char *GetPendingInviteFrom() const { return m_aPendingInviteFrom; }
@@ -85,19 +110,48 @@ public:
 	void DeclinePendingInvite();
 	void StopSession(bool NotifyPeer = true);
 
+	// Group status queries for HUD & Settings (O(1) cached values, zero heap allocations per frame)
+	const std::vector<SGroupPeer> &GetPeers() const { return m_vPeers; }
+	int GetAcceptedPeerCount() const { return m_AcceptedPeerCount; }
+	int GetPendingPeerCount() const { return m_PendingPeerCount; }
+	EPeerInviteStatus GetPeerStatusForName(const char *pName) const;
+	int GetRoomPeerCount() const { return m_RoomOtherPeerCount; }
+	const char *GetGroupMembersText() const { return (m_State == STATE_LISTENING) ? m_aRoomPeersLine : m_aGroupMembersLine; }
+
 	// Remote track metadata & O(1) visualizer bars for Music Player HUD when listening
 	const SRemoteTrackInfo &GetRemoteTrack() const { return m_RemoteTrack; }
 	const std::array<float, VIS_BARS> &GetVisualizerBars() const { return m_aVisBars; }
 
 private:
+	struct SQueuedWhisper
+	{
+		char m_aTarget[MAX_NAME_LENGTH] = {};
+		char m_aPayload[MAX_CHAT_LENGTH] = {};
+	};
+
 	EState m_State = STATE_IDLE;
 	char m_aRoomCode[32] = {};
-	char m_aPeerName[MAX_NAME_LENGTH] = {};
+	char m_aPeerName[MAX_NAME_LENGTH] = {}; // Host name when listening
+	char m_aGroupSummary[96] = {}; // Cached summary when hosting/waiting ("Juan", "Juan (+2)", etc.)
 	uint64_t m_RoomHash = 0;
 	int64_t m_StateStartedAt = 0;
 	int64_t m_LastPeerActivityAt = 0;
 	bool m_PeerSeenOnRelay = false;
 	bool m_Muted = false;
+
+	std::vector<SGroupPeer> m_vPeers;
+	int m_AcceptedPeerCount = 0;
+	int m_PendingPeerCount = 0;
+	int m_RoomOtherPeerCount = 0;
+	char m_aGroupMembersLine[256] = {};
+	char m_aRoomPeersLine[256] = {};
+	uint64_t m_LastRoomPeersHash = 0;
+	int64_t m_LastPeerHousekeepingTime = 0;
+	std::deque<SQueuedWhisper> m_qPendingWhispers;
+	int64_t m_NextWhisperSendTime = 0;
+	uint32_t m_HostSenderId = 0;
+	bool m_HostSupportsGroupProtocol = false;
+	bool m_OpenRoom = false;
 
 	// Pending incoming invite
 	char m_aPendingInviteFrom[MAX_NAME_LENGTH] = {};
@@ -158,7 +212,15 @@ private:
 	void StopListenerPlayback();
 	void SendControlPacket(uint8_t Type, uint64_t RoomHash);
 	void SendMetadataPacket(bool Force);
+	void SendHostStopPacket();
+	void SendListenerLeavePacket();
 	void SendMusicWhisper(const char *pTargetName, const char *pPayload);
+	void EnqueueMusicWhisper(const char *pTargetName, const char *pPayload);
+	void FlushPendingWhispers(int64_t Now);
+	void UpdateGroupSummary();
+	void RevertToWaitingAccept();
+	bool RemoveGroupPeerByName(const char *pName);
+	int FindPeerIndexByName(const char *pName) const;
 	void PumpHostAudio(int64_t Now);
 	void PollIncomingPackets(int64_t Now);
 	void PumpListenerAudio(int64_t Now);
@@ -171,6 +233,9 @@ private:
 	static uint64_t ComputeMusicRoomHash(const char *pRoomCode);
 
 	static void ConShare(IConsole::IResult *pResult, void *pUserData);
+	static void ConShareFriends(IConsole::IResult *pResult, void *pUserData);
+	static void ConRoom(IConsole::IResult *pResult, void *pUserData);
+	static void ConJoin(IConsole::IResult *pResult, void *pUserData);
 	static void ConStop(IConsole::IResult *pResult, void *pUserData);
 	static void ConAccept(IConsole::IResult *pResult, void *pUserData);
 	static void ConDecline(IConsole::IResult *pResult, void *pUserData);
