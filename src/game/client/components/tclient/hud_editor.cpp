@@ -822,7 +822,7 @@ CHudEditor::SModuleVisual CHudEditor::GetModuleVisual(HudLayout::EModule Module)
 	}
 	case HudLayout::MODULE_TEXT_INFO:
 	{
-		const int Rows = std::max(1, (g_Config.m_ClShowfps ? 1 : 0) + (g_Config.m_ClShowpred ? 1 : 0) + (g_Config.m_AcShowFrametime ? 1 : 0));
+		const int Rows = std::max(1, (g_Config.m_ClShowfps ? 1 : 0) + (g_Config.m_ClShowpred ? 1 : 0) + (g_Config.m_AcShowFrametime ? 1 : 0) + (g_Config.m_AcShowPacketLoss ? 1 : 0));
 		const float BoxW = 36.0f * S;
 		const float BoxH = (12.0f + (Rows - 1) * 15.0f) * S;
 		const float BoxX = HudLayout::HasPositionOverride(Module) ? Layout.m_X : std::max(0.0f, Width - 10.0f - BoxW);
@@ -849,7 +849,7 @@ CHudEditor::SModuleVisual CHudEditor::GetModuleVisual(HudLayout::EModule Module)
 	}
 	case HudLayout::MODULE_INFO_MESSAGES:
 	{
-		const int ShowRows = (g_Config.m_ClShowfps ? 1 : 0) + (g_Config.m_ClShowpred ? 1 : 0) + (g_Config.m_AcShowFrametime ? 1 : 0);
+		const int ShowRows = (g_Config.m_ClShowfps ? 1 : 0) + (g_Config.m_ClShowpred ? 1 : 0) + (g_Config.m_AcShowFrametime ? 1 : 0) + (g_Config.m_AcShowPacketLoss ? 1 : 0);
 		const float BoxW = 120.0f * S;
 		const float BoxH = 22.0f * S;
 		const float BoxX = HudLayout::HasPositionOverride(Module) ? Layout.m_X : std::max(0.0f, Width - 1.67f * S - BoxW);

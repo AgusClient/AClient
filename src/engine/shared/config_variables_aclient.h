@@ -13,6 +13,7 @@ MACRO_CONFIG_INT(AcSilentTyping, ac_silent_typing, 0, 0, 1, CFGFLAG_CLIENT | CFG
 MACRO_CONFIG_INT(AcHideChatBubbles, ac_hide_chat_bubbles, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Hide your own typing chat bubble (alias for ac_silent_typing)")
 MACRO_CONFIG_INT(AcHideOthersChatBubbles, ac_hide_others_chat_bubbles, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Hide typing chat bubbles of other players on your screen")
 MACRO_CONFIG_INT(AcHideStartMessages, ac_hide_start_messages, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Hide start line and team start warning messages in chat")
+MACRO_CONFIG_INT(AcChatClickTranslate, ac_chat_click_translate, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Click on player chat messages while chat is open to translate them (ignores client echoes)")
 
 // RaceStats (Mini Statboard)
 MACRO_CONFIG_INT(AcMiniStatboard, ac_mini_statboard, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show compact team stats in HUD")
@@ -55,8 +56,9 @@ MACRO_CONFIG_INT(AcNotifySound, ac_notify_sound, 0, 0, 1, CFGFLAG_CLIENT | CFGFL
 MACRO_CONFIG_INT(AcNotifyFlash, ac_notify_flash, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Flash taskbar on background notification")
 MACRO_CONFIG_INT(AcNotifyDesktop, ac_notify_desktop, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show desktop notification banner on background notification")
 
-// Frametime HUD
+// Frametime & Packet Loss HUD
 MACRO_CONFIG_INT(AcShowFrametime, ac_show_frametime, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show frametime in milliseconds in top-right HUD")
+MACRO_CONFIG_INT(AcShowPacketLoss, ac_show_packet_loss, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show packet loss percentage in top-right HUD")
 
 // FPS Booster / Optimizer
 MACRO_CONFIG_INT(AcOptimizer, ac_optimizer, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable AClient FPS Booster / Optimizer mode")
@@ -74,8 +76,8 @@ MACRO_CONFIG_INT(AcOptimizerDiscordNormalPriority, ac_optimizer_discord_normal_p
 
 // Fast Input Prediction Modes & Amounts
 MACRO_CONFIG_INT(AcConfigVersion, ac_config_version, 0, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "AClient default configuration version")
-MACRO_CONFIG_INT(AcInputs, ac_inputs, 8, 0, 9, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Input prediction mode (0 = off, 1 = fast, 2 = best, 3 = saiko, 4 = delta, 5 = f, 6 = cloud, 7 = aclient, 8 = ax30, 9 = axv2)")
-MACRO_CONFIG_INT(AcInputsVisibleMask, ac_inputs_visible_mask, 895, 0, 1023, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Bitmask of visible input modes in settings selector")
+MACRO_CONFIG_INT(AcInputs, ac_inputs, 8, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Input prediction mode (0 = off, 1 = fast, 2 = best, 3 = saiko, 4 = delta, 5 = f, 6 = cloud, 7 = aclient, 8 = ax30, 9 = axv2, 10 = axv3)")
+MACRO_CONFIG_INT(AcInputsVisibleMask, ac_inputs_visible_mask, 895, 0, 2047, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Bitmask of visible input modes in settings selector")
 
 // AClient Mode (Fallback Linear Formula)
 MACRO_CONFIG_INT(AcAClientInputAmount, ac_aclient_input_amount, 100, 0, 1000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "AClient input prediction amount in 0.01 ticks")
@@ -100,6 +102,14 @@ MACRO_CONFIG_INT(AcAXv2Interpolation, ac_axv2_interpolation, 1, 1, 3, CFGFLAG_CL
 MACRO_CONFIG_INT(AcAXv2Others, ac_axv2_others, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Apply aXv2 to other players")
 MACRO_CONFIG_INT(AcAXv2OthersAmount, ac_axv2_others_amount, 100, 0, 1000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "aXv2 prediction offset for other players in 0.01 ticks")
 
+// aXv3 Mode (aX30 v3 - O(1) PCHIP + RFC 6298 EWMA + Axis Wall-Slide)
+MACRO_CONFIG_INT(AcAXv3InputAmount, ac_axv3_input_amount, 100, 0, 1000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "aXv3 prediction offset in 0.01 ticks")
+MACRO_CONFIG_INT(AcAXv3AdaptiveJitter, ac_axv3_adaptive_jitter, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "aXv3 adaptive latency compensation")
+MACRO_CONFIG_INT(AcAXv3CollisionClamp, ac_axv3_collision_clamp, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "aXv3 axis-separated boundary safety filter")
+MACRO_CONFIG_INT(AcAXv3Interpolation, ac_axv3_interpolation, 1, 1, 3, CFGFLAG_CLIENT | CFGFLAG_SAVE, "aXv3 motion profile preset (1 = PCHIP, 2 = Linear, 3 = Cubic)")
+MACRO_CONFIG_INT(AcAXv3Others, ac_axv3_others, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Apply aXv3 to other players")
+MACRO_CONFIG_INT(AcAXv3OthersAmount, ac_axv3_others_amount, 100, 0, 1000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "aXv3 prediction offset for other players in 0.01 ticks")
+
 
 // Fast Mode
 MACRO_CONFIG_INT(AcFastInputAmount, ac_fast_input_amount, 20, 1, 40, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fast input prediction offset in ms")
@@ -109,7 +119,7 @@ MACRO_CONFIG_INT(AcFastInputOthersAmount, ac_fast_input_others_amount, 10, 1, 40
 // Split Hook and Move input prediction
 MACRO_CONFIG_INT(AcInputSplitHookMove, ac_input_split_hook_move, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Decouple hook prediction offset from A/D movement offset")
 MACRO_CONFIG_INT(AcFastInputHookAmount, ac_fast_input_hook_amount, 20, 0, 40, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fast input hook prediction offset in ms")
-MACRO_CONFIG_INT(AcTickInputHookAmount, ac_tick_input_hook_amount, 100, 0, 3000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Hook prediction offset for advanced tick modes in 0.01 ticks")
+MACRO_CONFIG_INT(AcTickInputHookAmount, ac_tick_input_hook_amount, 100, 0, 10000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Hook prediction offset for advanced tick modes in 0.01 ticks")
 
 // Best Mode
 MACRO_CONFIG_INT(AcBestInputAmount, ac_best_input_amount, 100, 0, 1000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Best input prediction amount in 0.01 ticks")

@@ -24,8 +24,10 @@ class CTranslateResponse
 {
 public:
 	bool m_Error = false;
+	bool m_Pending = false;
 	char m_Text[1024] = "";
 	char m_Language[16] = "";
+	char m_aTarget[16] = "";
 };
 
 constexpr auto SAVES_FILE = "ddnet-saves.txt";
@@ -68,9 +70,16 @@ class CChat : public CComponent
 		std::shared_ptr<CManagedTeeRenderInfo> m_pManagedTeeRenderInfo;
 
 		float m_TextYOffset;
+		float m_aBoxWidth[2];
+		float m_aInviteBtnOffsetX[2];
+		float m_aInviteBtnOffsetY[2];
+		float m_aInviteBtnH[2];
 		int m_PreparedOffsetType;
 
 		int m_TimesRepeated;
+		int m_InviteTeam;
+		bool m_InviteIgnored;
+		bool m_TranslateHidden;
 
 		std::shared_ptr<CTranslateResponse> m_pTranslateResponse;
 	};
@@ -179,6 +188,7 @@ class CChat : public CComponent
 	CButtonContainer m_TranslateSettingsButton;
 	CButtonContainer m_TranslateSettingsIncomingButton;
 	CButtonContainer m_TranslateSettingsOutgoingButton;
+	CButtonContainer m_TranslateSettingsClickButton;
 	SPopupMenuId m_TranslateSettingsPopupId;
 	bool m_TranslateSettingsInputActive = false;
 	bool m_TranslateButtonPressed = false;
@@ -186,7 +196,43 @@ class CChat : public CComponent
 	CUIRect m_TranslateButtonRect;
 	CUIRect m_TranslateButtonUiRect;
 
+	static constexpr int MAX_VISIBLE_CHAT_HITS = 48;
+	struct SVisibleChatHit
+	{
+		int m_LineIdx = -1;
+		CUIRect m_LineRect = {};
+		CUIRect m_AcceptRect = {};
+		CUIRect m_IgnoreRect = {};
+		int m_InviteTeam = 0;
+		bool m_HasInviteBtns = false;
+		bool m_CanTranslate = false;
+	};
+	SVisibleChatHit m_aVisibleHits[MAX_VISIBLE_CHAT_HITS];
+	int m_NumVisibleHits = 0;
+	int m_PressedAcceptLineIdx = -1;
+	int m_PressedIgnoreLineIdx = -1;
+	int m_PressedTranslateLineIdx = -1;
+
+	STextContainerIndex m_AcceptTextContainer;
+	STextContainerIndex m_IgnoreTextContainer;
+	float m_InviteBtnCachedFontSize = -1.0f;
+	int m_InviteBtnCachedScreenH = -1;
+	float m_AcceptTextW = 0.0f;
+	float m_AcceptTextH = 0.0f;
+	float m_AcceptMaxCharH = 0.0f;
+	float m_IgnoreTextW = 0.0f;
+	float m_IgnoreTextH = 0.0f;
+	float m_IgnoreMaxCharH = 0.0f;
+
 	vec2 ChatMousePos() const;
+	void EnsureInviteButtonCache(float FontSize);
+	float InviteAcceptButtonWidth(float FontSize) const;
+	float InviteIgnoreButtonWidth(float FontSize) const;
+	float InviteButtonHeight(float FontSize) const;
+	int FindVisibleChatHit(vec2 MousePos) const;
+	void JoinInviteTeam(CLine &Line);
+	void IgnoreInviteLine(CLine &Line);
+	void HandleClickTranslateLine(CLine &Line);
 	void OpenTranslateSettingsPopup();
 	void RenderTranslateSettingsButton(const CUIRect &ButtonRect);
 	static CUi::EPopupMenuFunctionResult PopupTranslateSettings(void *pContext, CUIRect View, bool Active);
@@ -196,10 +242,14 @@ class CChat : public CComponent
 	bool TryHandleProfileCommand(const char *pLine);
 	bool TryHandleJoinInviteCommand(const char *pLine);
 	bool TryHandleGreetCommand(const char *pLine);
+	bool TryHandleGreetFriendsCommand(int Team, const char *pLine);
 	bool TryHandleNotificationsCommand(const char *pLine);
+	void SendChatRaw(int Team, const char *pLine);
 
 	static void ConJoinInvite(IConsole::IResult *pResult, void *pUserData);
 	static void ConGreetLast(IConsole::IResult *pResult, void *pUserData);
+	static void ConGreetFriends(IConsole::IResult *pResult, void *pUserData);
+	static void ConGreetTeam(IConsole::IResult *pResult, void *pUserData);
 
 	static void ConSay(IConsole::IResult *pResult, void *pUserData);
 	static void ConSayTeam(IConsole::IResult *pResult, void *pUserData);
@@ -236,6 +286,8 @@ public:
 
 	const char *LastTaggedPlayer() const { return m_aLastTaggedPlayer; }
 	void GreetLast(const char *pCustomMessage = nullptr);
+	void GreetFriends(const char *pCustomMessage = nullptr, int Team = 0);
+	void GreetTeam(int TargetTeam, const char *pCustomMessage = nullptr, int ChatTeam = 0);
 
 	void AddLine(int ClientId, int Team, const char *pLine);
 	void EnableMode(int Team);
@@ -257,6 +309,7 @@ public:
 	void OnInit() override;
 
 	void RebuildChat();
+	void RebuildLine(CLine &Line);
 	void ClearLines();
 
 	void EnsureCoherentFontSize() const;

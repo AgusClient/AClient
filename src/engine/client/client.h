@@ -208,6 +208,79 @@ class CClient : public IClient, public CDemoPlayer::IListener
 	char m_aaSnapshotIncomingData[NUM_DUMMIES][CSnapshot::MAX_SIZE];
 	int m_aSnapshotIncomingDataSize[NUM_DUMMIES] = {0, 0};
 
+	struct SPacketLossTracker
+	{
+		static constexpr int WINDOW_SIZE = 100;
+		uint8_t m_aTickDeltas[WINDOW_SIZE] = {};
+		int m_Count = 0;
+		int m_Head = 0;
+		int m_LastTick = -1;
+		int64_t m_LastRecvTime = 0;
+		int m_TickDeltaSum = 0;
+		int m_OddDeltaCount = 0;
+
+		void Reset()
+		{
+			m_Count = 0;
+			m_Head = 0;
+			m_LastTick = -1;
+			m_LastRecvTime = 0;
+			m_TickDeltaSum = 0;
+			m_OddDeltaCount = 0;
+		}
+
+		void OnSnapshot(int GameTick, int64_t Now)
+		{
+			if(m_LastTick >= 0 && GameTick > m_LastTick)
+			{
+				const uint8_t Delta = (uint8_t)std::min(GameTick - m_LastTick, WINDOW_SIZE);
+				if(m_Count == WINDOW_SIZE)
+				{
+					const uint8_t Old = m_aTickDeltas[m_Head];
+					m_TickDeltaSum -= Old;
+					if((Old & 1) != 0)
+						m_OddDeltaCount--;
+				}
+				else
+				{
+					m_Count++;
+				}
+				m_aTickDeltas[m_Head] = Delta;
+				m_TickDeltaSum += Delta;
+				if((Delta & 1) != 0)
+					m_OddDeltaCount++;
+				m_Head = (m_Head + 1) % WINDOW_SIZE;
+			}
+			m_LastTick = GameTick;
+			m_LastRecvTime = Now;
+		}
+
+		float ComputeLossPercent(int64_t Now, int64_t TimeFreq, int TickSpeed) const
+		{
+			if(m_Count < 4 || TickSpeed <= 0 || TimeFreq <= 0)
+				return 0.0f;
+
+			// Auto-detect sv_high_bandwidth 0 (2 ticks/snap) vs 1 (1 tick/snap)
+			const int SnapInterval = (m_OddDeltaCount == 0) ? 2 : 1;
+			int ExpectedSnaps = m_TickDeltaSum / SnapInterval;
+			const int ReceivedSnaps = m_Count;
+
+			if(m_LastRecvTime > 0 && Now > m_LastRecvTime)
+			{
+				const int64_t ElapsedTicks = (Now - m_LastRecvTime) * TickSpeed / TimeFreq;
+				const int MissedLive = (int)(ElapsedTicks / SnapInterval) - 2;
+				if(MissedLive > 0)
+					ExpectedSnaps += std::min(MissedLive, WINDOW_SIZE);
+			}
+
+			if(ExpectedSnaps <= ReceivedSnaps)
+				return 0.0f;
+
+			return std::clamp(100.0f * (float)(ExpectedSnaps - ReceivedSnaps) / (float)ExpectedSnaps, 0.0f, 100.0f);
+		}
+	};
+	SPacketLossTracker m_aPacketLoss[NUM_DUMMIES];
+
 	CSnapshotStorage::CHolder m_aDemorecSnapshotHolders[NUM_SNAPSHOT_TYPES];
 	CSnapshotBuffer m_aaDemorecSnapshotData[NUM_SNAPSHOT_TYPES][2];
 
@@ -364,6 +437,7 @@ public:
 	int GetPredictionTime() override;
 	CSnapItem SnapGetItem(int SnapId, int Index) const override;
 	int GetPredictionTick() override;
+	float GetPacketLoss() const override;
 	const void *SnapFindItem(int SnapId, int Type, int Id) const override;
 	int SnapNumItems(int SnapId) const override;
 	void SnapSetStaticsize(int ItemType, int Size) override;

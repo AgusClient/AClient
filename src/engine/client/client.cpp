@@ -501,6 +501,7 @@ void CClient::OnEnterGame(bool Dummy)
 	m_aapSnapshots[Dummy][SNAP_PREV] = nullptr;
 	m_aSnapshotStorage[Dummy].PurgeAll();
 	m_aReceivedSnapshots[Dummy] = 0;
+	m_aPacketLoss[Dummy].Reset();
 	m_aSnapshotParts[Dummy] = 0;
 	m_aSnapshotIncomingDataSize[Dummy] = 0;
 	m_SnapCrcErrors = 0;
@@ -2405,6 +2406,9 @@ void CClient::ProcessServerPacket(CNetChunk *pPacket, int Conn, bool Dummy)
 						OnPostConnect(Conn);
 						m_aDidPostConnect[Conn] = true;
 					}
+
+					// track snapshot packet loss
+					m_aPacketLoss[Conn].OnSnapshot(GameTick, time_get());
 
 					// ack snapshot
 					m_aAckGameTick[Conn] = GameTick;
@@ -5484,6 +5488,14 @@ int CClient::GetPredictionTime()
 {
 	int64_t Now = time_get();
 	return (int)((m_PredictedTime.Get(Now) - m_aGameTime[g_Config.m_ClDummy].Get(Now)) * 1000 / (float)time_freq());
+}
+
+float CClient::GetPacketLoss() const
+{
+	if(State() != IClient::STATE_ONLINE)
+		return 0.0f;
+	const int Conn = g_Config.m_ClDummy ? CONN_DUMMY : CONN_MAIN;
+	return m_aPacketLoss[Conn].ComputeLossPercent(time_get(), time_freq(), GameTickSpeed());
 }
 
 int CClient::GetPredictionTick()

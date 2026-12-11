@@ -267,7 +267,7 @@ void EstimateModuleBounds(EModule Module, const SModuleLayout &Layout, float Hud
 	}
 	case MODULE_TEXT_INFO:
 	{
-		const int Rows = std::max(1, (g_Config.m_ClShowfps ? 1 : 0) + (g_Config.m_ClShowpred ? 1 : 0) + (g_Config.m_AcShowFrametime ? 1 : 0));
+		const int Rows = std::max(1, (g_Config.m_ClShowfps ? 1 : 0) + (g_Config.m_ClShowpred ? 1 : 0) + (g_Config.m_AcShowFrametime ? 1 : 0) + (g_Config.m_AcShowPacketLoss ? 1 : 0));
 		OutW = 36.0f * S;
 		OutH = (12.0f + (Rows - 1) * 15.0f) * S;
 		break;
@@ -667,7 +667,7 @@ SModuleLayout Get(EModule Module, float HudWidth, float HudHeight)
 			break;
 		case MODULE_INFO_MESSAGES:
 		{
-			const int ShowRows = (g_Config.m_ClShowfps ? 1 : 0) + (g_Config.m_ClShowpred ? 1 : 0) + (g_Config.m_AcShowFrametime ? 1 : 0);
+			const int ShowRows = (g_Config.m_ClShowfps ? 1 : 0) + (g_Config.m_ClShowpred ? 1 : 0) + (g_Config.m_AcShowFrametime ? 1 : 0) + (g_Config.m_AcShowPacketLoss ? 1 : 0);
 			Layout.m_X = std::max(0.0f, HudWidth - 1.67f * S - EstW);
 			Layout.m_Y = (5.0f + ShowRows * 16.67f) / S;
 			break;

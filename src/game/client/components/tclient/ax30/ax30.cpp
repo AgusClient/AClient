@@ -407,3 +407,316 @@ namespace aX30v2
 		return s_OffsetInitialized ? s_SmoothedOffsetTicks : s_TargetOffsetTicks;
 	}
 }
+
+// =========================================================================
+// aX30 3.0 Engine (aXv3 - Strict O(1), Zero-Array EWMA, Harmonic PCHIP)
+// =========================================================================
+namespace aX30v3
+{
+	namespace
+	{
+		// RFC 6298 (Jacobson-Karels) scalar EWMA state: O(1), zero drift, L1-resident
+		float s_SrttMs = 0.0f;
+		float s_RttVarMs = 0.0f;
+		float s_LatePressureEma = 0.0f;
+		int s_TimingSamples = 0;
+
+		// Snapshot arrival jitter EWMA (dummy-aware to avoid false spikes on dummy swap)
+		float s_SnapJitterEmaMs = 0.0f;
+		int s_SnapSamples = 0;
+		int64_t s_LastSnapTicks = 0;
+		int s_LastSnapDummy = -1;
+
+		// Deduplicated ping fallback EWMA when NETMSG_INPUTTIMING is unavailable
+		float s_PingMeanMs = 0.0f;
+		float s_PingVarMs = 0.0f;
+		int s_PingSamples = 0;
+		int s_LastPingSample = -1;
+
+		// Passive packet loss % signal (fed from O(1) client tracker, 0 extra network traffic)
+		float s_PacketLossEma = 0.0f;
+
+		// Separate local vs others adaptive targets & FPS-independent smoothers
+		float s_TargetLocalTicks = 0.0f;
+		float s_SmoothedLocalTicks = 0.0f;
+		float s_TargetOthersTicks = 0.0f;
+		float s_SmoothedOthersTicks = 0.0f;
+		bool s_Initialized = false;
+
+		float EvalHarmonicPchip1D(float p_prev, float p0, float p1, float p_next, float v0, float v1, bool has_vel, float t)
+		{
+			const float delta = p1 - p0;
+			if(std::fabs(delta) < 1e-4f)
+				return p0;
+
+			const float d_prev = p0 - p_prev;
+			const float d_next = p_next - p1;
+
+			// Weighted harmonic mean (Fritsch-Butland / Steffen PCHIP):
+			// C1-continuous across 0 (smooth starts/stops) and strictly zero at extrema/bounces.
+			float m0 = 0.0f;
+			if(d_prev * delta > 0.0f)
+				m0 = (2.0f * d_prev * delta) / (d_prev + delta);
+
+			float m1 = 0.0f;
+			if(delta * d_next > 0.0f)
+				m1 = (2.0f * delta * d_next) / (delta + d_next);
+
+			// Blend CCharacterCore velocity only on non-extremum segments and clamp against VelocityRamp scaling
+			if(has_vel && !std::isnan(v0) && !std::isinf(v0) && !std::isnan(v1) && !std::isinf(v1))
+			{
+				if(m0 != 0.0f && v0 * delta > 0.0f)
+				{
+					const float minBound = std::min(0.5f * m0, 1.5f * m0);
+					const float maxBound = std::max(0.5f * m0, 1.5f * m0);
+					const float v0Safe = std::clamp(v0, minBound, maxBound);
+					m0 = 0.70f * m0 + 0.30f * v0Safe;
+				}
+				if(m1 != 0.0f && v1 * delta > 0.0f)
+				{
+					const float minBound = std::min(0.5f * m1, 1.5f * m1);
+					const float maxBound = std::max(0.5f * m1, 1.5f * m1);
+					const float v1Safe = std::clamp(v1, minBound, maxBound);
+					m1 = 0.70f * m1 + 0.30f * v1Safe;
+				}
+			}
+
+			// Enforce Fritsch-Carlson monotonicity (zero overshoot past [P0, P1])
+			const float inv_delta = 1.0f / delta;
+			const float alpha = m0 * inv_delta;
+			const float beta = m1 * inv_delta;
+			const float radius_sq = alpha * alpha + beta * beta;
+			if(radius_sq > 9.0f)
+			{
+				const float tau = 3.0f / std::sqrt(radius_sq);
+				m0 = tau * alpha * delta;
+				m1 = tau * beta * delta;
+			}
+
+			// Cubic Hermite basis in Horner form
+			const float c3 = 2.0f * (p0 - p1) + m0 + m1;
+			const float c2 = 3.0f * (p1 - p0) - 2.0f * m0 - m1;
+			const float c1 = m0;
+			const float c0 = p0;
+			return ((c3 * t + c2) * t + c1) * t + c0;
+		}
+
+		void RecomputeTargets()
+		{
+			const bool hasHighRes = s_TimingSamples >= 6;
+			const bool hasSnap = s_SnapSamples >= 6;
+
+			// Mild bounded bonus for real packet loss (0..20% -> 0..0.10 ticks)
+			const float lossTicks = std::clamp(s_PacketLossEma * 0.005f, 0.0f, 0.10f);
+
+			// Local player target: RTTVAR + snapshot jitter + tight input margin pressure + packet loss
+			float localTarget = 0.0f;
+			if(hasHighRes || hasSnap)
+			{
+				const float combinedJitterMs = hasHighRes ? (0.70f * s_RttVarMs + 0.30f * s_SnapJitterEmaMs) : s_SnapJitterEmaMs;
+				const float jitterTicks = (combinedJitterMs / 20.0f) * 0.65f;
+				const float marginTicks = hasHighRes ? (s_LatePressureEma * 0.18f) : 0.0f;
+				localTarget = jitterTicks + marginTicks + lossTicks;
+			}
+			else if(s_PingSamples >= 4)
+			{
+				localTarget = (s_PingVarMs / 20.0f) * 0.65f + lossTicks;
+			}
+			s_TargetLocalTicks = (std::isnan(localTarget) || std::isinf(localTarget)) ? 0.0f : std::clamp(localTarget, 0.0f, 0.35f);
+
+			// Other players target: ONLY snapshot arrival jitter + packet loss (not local input margin)
+			float othersTarget = 0.0f;
+			if(hasSnap)
+			{
+				othersTarget = (s_SnapJitterEmaMs / 20.0f) * 0.65f + lossTicks;
+			}
+			else if(s_PingSamples >= 4)
+			{
+				othersTarget = (s_PingVarMs / 20.0f) * 0.45f + lossTicks;
+			}
+			s_TargetOthersTicks = (std::isnan(othersTarget) || std::isinf(othersTarget)) ? 0.0f : std::clamp(othersTarget, 0.0f, 0.25f);
+		}
+	} // namespace
+
+	void Reset()
+	{
+		s_SrttMs = 0.0f;
+		s_RttVarMs = 0.0f;
+		s_LatePressureEma = 0.0f;
+		s_TimingSamples = 0;
+
+		s_SnapJitterEmaMs = 0.0f;
+		s_SnapSamples = 0;
+		s_LastSnapTicks = 0;
+		s_LastSnapDummy = -1;
+
+		s_PingMeanMs = 0.0f;
+		s_PingVarMs = 0.0f;
+		s_PingSamples = 0;
+		s_LastPingSample = -1;
+
+		s_PacketLossEma = 0.0f;
+
+		s_TargetLocalTicks = 0.0f;
+		s_SmoothedLocalTicks = 0.0f;
+		s_TargetOthersTicks = 0.0f;
+		s_SmoothedOthersTicks = 0.0f;
+		s_Initialized = false;
+	}
+
+	vec2 EvaluateTrajectory(vec2 P_prev, vec2 P0, vec2 P1, vec2 P_next, vec2 Vel0, vec2 Vel1, bool HasVel, float Fraction)
+	{
+		if(std::isnan(Fraction) || std::isinf(Fraction) ||
+		   std::isnan(P0.x) || std::isnan(P0.y) || std::isnan(P1.x) || std::isnan(P1.y))
+			return P0;
+
+		const float t = std::clamp(Fraction, 0.0f, 1.0f);
+
+		const float segDist = distance(P0, P1);
+		if(segDist > 320.0f)
+			return P1; // Teleporter transition
+		if(segDist > 256.0f)
+			return mix(P0, P1, t);
+
+		if(std::isnan(P_prev.x) || std::isnan(P_prev.y) || distance(P_prev, P0) > 256.0f)
+			P_prev = P0;
+		if(std::isnan(P_next.x) || std::isnan(P_next.y) || distance(P1, P_next) > 256.0f)
+			P_next = P1;
+
+		return vec2(
+			EvalHarmonicPchip1D(P_prev.x, P0.x, P1.x, P_next.x, Vel0.x, Vel1.x, HasVel, t),
+			EvalHarmonicPchip1D(P_prev.y, P0.y, P1.y, P_next.y, Vel0.y, Vel1.y, HasVel, t));
+	}
+
+	vec2 EvaluateTrajectory(vec2 P_prev, vec2 P0, vec2 P1, vec2 P_next, float Fraction)
+	{
+		return EvaluateTrajectory(P_prev, P0, P1, P_next, vec2(0.0f, 0.0f), vec2(0.0f, 0.0f), false, Fraction);
+	}
+
+	void UpdateNetworkTiming(float RttMs, float InputMarginMs)
+	{
+		if(std::isnan(RttMs) || std::isinf(RttMs) || RttMs <= 0.0f || RttMs > 2000.0f)
+			return;
+		if(std::isnan(InputMarginMs) || std::isinf(InputMarginMs))
+			InputMarginMs = 0.0f;
+
+		if(s_TimingSamples == 0)
+		{
+			s_SrttMs = RttMs;
+			s_RttVarMs = 0.0f;
+		}
+		else
+		{
+			const float rawDiff = RttMs - s_SrttMs;
+			// Outlier clamp prevents single Wi-Fi spike from poisoning RTTVAR for seconds
+			const float maxSpike = (s_TimingSamples >= 6) ? std::max(25.0f, 3.0f * s_RttVarMs) : 250.0f;
+			const float clampedDiff = std::clamp(rawDiff, -maxSpike, maxSpike);
+			s_RttVarMs = 0.875f * s_RttVarMs + 0.125f * std::fabs(clampedDiff);
+			s_SrttMs += 0.125f * clampedDiff;
+		}
+
+		const float isTight = (InputMarginMs < 4.0f) ? 1.0f : 0.0f;
+		s_LatePressureEma = (s_TimingSamples == 0) ? isTight : (0.9375f * s_LatePressureEma + 0.0625f * isTight);
+		if(s_TimingSamples < 64)
+			s_TimingSamples++;
+
+		RecomputeTargets();
+	}
+
+	void UpdateSnapshotArrival(int64_t NowTicks, int64_t Freq, int TickDelta, int TickSpeed, int Dummy)
+	{
+		if(Freq <= 0 || TickSpeed <= 0 || NowTicks <= 0)
+			return;
+
+		// Reset timestamp reference on dummy switch so cross-dummy interval doesn't create a fake spike
+		if(Dummy != s_LastSnapDummy)
+		{
+			s_LastSnapDummy = Dummy;
+			s_LastSnapTicks = NowTicks;
+			return;
+		}
+
+		if(s_LastSnapTicks > 0 && TickDelta > 0 && TickDelta <= 10)
+		{
+			const float dtMs = (float)((double)(NowTicks - s_LastSnapTicks) * 1000.0 / (double)Freq);
+			const float expectedMs = (1000.0f * (float)TickDelta) / (float)TickSpeed;
+			const float absJitterMs = std::fabs(dtMs - expectedMs);
+			if(!std::isnan(absJitterMs) && !std::isinf(absJitterMs) && absJitterMs < 250.0f)
+			{
+				const float clampedJitter = (s_SnapSamples >= 6) ? std::min(absJitterMs, std::max(25.0f, 3.0f * s_SnapJitterEmaMs)) : std::min(absJitterMs, 120.0f);
+				s_SnapJitterEmaMs = (s_SnapSamples == 0) ? clampedJitter : (0.875f * s_SnapJitterEmaMs + 0.125f * clampedJitter);
+				if(s_SnapSamples < 64)
+					s_SnapSamples++;
+				RecomputeTargets();
+			}
+		}
+
+		s_LastSnapTicks = NowTicks;
+	}
+
+	void UpdatePingSample(int PingMs)
+	{
+		if(PingMs <= 0 || PingMs > 2000)
+			return;
+		if(PingMs == s_LastPingSample && s_PingSamples >= 4)
+			return;
+
+		s_LastPingSample = PingMs;
+		const float pingF = (float)PingMs;
+		if(s_PingSamples == 0)
+		{
+			s_PingMeanMs = pingF;
+			s_PingVarMs = 0.0f;
+		}
+		else
+		{
+			const float diff = std::clamp(pingF - s_PingMeanMs, -120.0f, 120.0f);
+			s_PingVarMs = 0.85f * s_PingVarMs + 0.15f * std::fabs(diff);
+			s_PingMeanMs += 0.15f * diff;
+		}
+		if(s_PingSamples < 32)
+			s_PingSamples++;
+
+		RecomputeTargets();
+	}
+
+	void UpdatePacketLoss(float LossPercent)
+	{
+		if(std::isnan(LossPercent) || std::isinf(LossPercent))
+			return;
+		const float clamped = std::clamp(LossPercent, 0.0f, 100.0f);
+		s_PacketLossEma = 0.90f * s_PacketLossEma + 0.10f * clamped;
+		RecomputeTargets();
+	}
+
+	void AdvanceFrame(float FrameDeltaSeconds)
+	{
+		if(std::isnan(FrameDeltaSeconds) || std::isinf(FrameDeltaSeconds) || FrameDeltaSeconds <= 0.0f)
+			return;
+
+		const float dt = std::min(FrameDeltaSeconds, 0.1f);
+		if(!s_Initialized)
+		{
+			s_SmoothedLocalTicks = s_TargetLocalTicks;
+			s_SmoothedOthersTicks = s_TargetOthersTicks;
+			s_Initialized = true;
+			return;
+		}
+
+		const float alpha = 1.0f - std::exp(-dt / 0.25f);
+		const float maxStep = 0.08f * dt;
+
+		const float localStep = (s_TargetLocalTicks - s_SmoothedLocalTicks) * alpha;
+		s_SmoothedLocalTicks = std::clamp(s_SmoothedLocalTicks + std::clamp(localStep, -maxStep, maxStep), 0.0f, 0.35f);
+
+		const float othersStep = (s_TargetOthersTicks - s_SmoothedOthersTicks) * alpha;
+		s_SmoothedOthersTicks = std::clamp(s_SmoothedOthersTicks + std::clamp(othersStep, -maxStep, maxStep), 0.0f, 0.25f);
+	}
+
+	float GetAdaptiveLatencyOffset(bool ForOthers)
+	{
+		if(ForOthers)
+			return s_Initialized ? s_SmoothedOthersTicks : s_TargetOthersTicks;
+		return s_Initialized ? s_SmoothedLocalTicks : s_TargetLocalTicks;
+	}
+}

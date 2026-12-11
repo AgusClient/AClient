@@ -131,6 +131,7 @@ static const SEmbeddedTranslationEntry s_aEmbeddedTranslations[] = {
 	{"Select visible inputs:", "Seleccionar inputs visibles en la barra:", "Видимые режимы ввода в панели:", "Selecionar inputs visíveis na barra:", "在栏中选择可见的输入模式:", "Sélectionner les inputs visibles dans la barre :"},
 	{"aX30 input others", "aX30 a otros", "aX30 для других", "aX30 para outros", "对其他玩家应用 aX30", "aX30 pour les autres"},
 	{"aXv2 input others", "aXv2 a otros", "aXv2 для других", "aXv2 para outros", "对其他玩家应用 aXv2", "aXv2 pour les autres"},
+	{"aXv3 input others", "aXv3 a otros", "aXv3 для других", "aXv3 para outros", "对其他玩家应用 aXv3", "aXv3 pour les autres"},
 	{"AClient input others", "AClient a otros", "AClient для других", "AClient para outros", "对其他玩家应用 AClient", "AClient pour les autres"},
 	{"Fast Input others", "Fast Input a otros", "Fast Input для других", "Fast Input para outros", "对其他玩家应用 Fast Input", "Fast Input pour les autres"},
 	{"Best input others", "Best Input a otros", "Best Input для других", "Best Input para outros", "对其他玩家应用 Best Input", "Best Input pour les autres"},
@@ -200,6 +201,12 @@ static const SEmbeddedTranslationEntry s_aEmbeddedTranslations[] = {
 	{"Frozen Time", "Tiempo Congelado", "Время в заморозке", "Tempo Congelado", "被冻时长", "Temps Gelé"},
 	{"Hook Accuracy %", "Precisión de Gancho %", "Точность хука %", "Precisão de Gancho %", "钩子命中率 %", "Précision du grappin %"},
 	{"Lasts (Sole survivor)", "Lasts (Último sobreviviente)", "Выживания (Lasts)", "Lasts (Último sobrevivente)", "唯一幸存 (Lasts)", "Lasts (Dernier survivant)"},
+	{"Click message to translate", "Clic en mensaje para traducir", "Клик по сообщению для перевода", "Clique na mensagem para traduzir", "点击消息以翻译", "Cliquer sur un message pour traduire"},
+	{"Click chat message to translate", "Clic en mensaje del chat para traducir", "Клик по сообщению чата для перевода", "Clique na mensagem do chat para traduzir", "点击聊天消息以翻译", "Cliquer sur un message du chat pour traduire"},
+	{"Aceptar", "Aceptar", "Принять", "Aceitar", "接受", "Accepter"},
+	{"Ignorar", "Ignorar", "Игнорировать", "Ignorar", "忽略", "Ignorer"},
+	{"[AClient] '%s' te invito al Equipo %d", "[AClient] '%s' te invitó al Equipo %d", "[AClient] '%s' пригласил вас в команду %d", "[AClient] '%s' convidou você para a equipe %d", "[AClient] '%s' 邀请你加入队伍 %d", "[AClient] '%s' vous a invité dans l'équipe %d"},
+	{"[AClient] Invitacion al Equipo %d", "[AClient] Invitación al Equipo %d", "[AClient] Приглашение в команду %d", "[AClient] Convite para a equipe %d", "[AClient] 队伍 %d 的邀请", "[AClient] Invitation à l'équipe %d"},
 };
 
 static const char *TCLocalizeEmbedded(const char *pStr, const char *pLangFile)

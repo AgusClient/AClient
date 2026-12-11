@@ -39,11 +39,21 @@ namespace AcInputs
 	float AXv2_GetAdaptiveLatencyOffset();
 	vec2 AXv2_FilterBoundary(vec2 P0, vec2 TargetPos, const ::CCollision *pCollision);
 
+	// aXv3 Engine (aX30v3 - O(1) Harmonic PCHIP + RFC 6298 EWMA + Axis Wall-Slide)
+	void AXv3_Reset();
+	vec2 AXv3_EvaluateTrajectory(vec2 P_prev, vec2 P0, vec2 P1, vec2 P_next, vec2 Vel0, vec2 Vel1, bool HasVel, float Fraction, int Mode);
+	void AXv3_UpdateNetworkTiming(float RttMs, float InputMarginMs);
+	void AXv3_UpdateSnapshotArrival(int64_t NowTicks, int64_t Freq, int TickDelta, int TickSpeed, int Dummy);
+	void AXv3_UpdatePacketLoss(float LossPercent);
+	void AXv3_AdvanceFrame(float FrameDeltaSeconds);
+	float AXv3_GetAdaptiveLatencyOffset(bool ForOthers = false);
+	vec2 AXv3_FilterBoundary(vec2 P0, vec2 TargetPos, const ::CCollision *pCollision);
+
 	// Compatibility aliases / Common
 	void AX30_Reset();
 	vec2 AX30_EvaluateTrajectory(vec2 P_prev, vec2 P0, vec2 P1, vec2 P_next, vec2 Vel0, vec2 Vel1, bool HasVel, float Fraction, int Mode);
 	void AX30_UpdateNetworkTiming(float RttMs, float InputMarginMs);
-	void AX30_UpdateSnapshotArrival(int64_t NowTicks, int64_t Freq, int TickDelta, int TickSpeed);
+	void AX30_UpdateSnapshotArrival(int64_t NowTicks, int64_t Freq, int TickDelta, int TickSpeed, int Dummy = 0);
 	void AX30_AdvanceFrame(float FrameDeltaSeconds);
 	void UpdatePingSample(int PingMs);
 
@@ -56,6 +66,7 @@ namespace AcInputs
 	bool AClientOthers();
 	bool AX30Others();
 	bool AXv2Others();
+	bool AXv3Others();
 	bool AnyOthers();
 	bool ImmediateOthers();
 

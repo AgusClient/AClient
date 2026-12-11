@@ -25,6 +25,7 @@
 #include <game/client/components/menus.h>
 #include <game/client/components/skins.h>
 #include <game/client/components/sounds.h>
+#include <game/client/components/tclient/aclient_inputs.h>
 #include <game/client/components/tclient/bindchat.h>
 #include <game/client/components/tclient/bindwheel.h>
 #include <game/client/components/tclient/hud_layout.h>
@@ -147,27 +148,37 @@ bool CMenus::DoLine_KeyReader(CUIRect &View, CButtonContainer &ReaderButton, CBu
 void CMenus::DoTickAmountSlider(int *pValue, const CUIRect *pRect, const char *pLabel, int Min, int Max, int Scale)
 {
 	CUIRect Button = *pRect;
-	int Value = std::clamp(*pValue, Min, Max);
+	int DisplayValue = *pValue;
 
 	const int Increment = std::max(1, (Max - Min) / 35);
 	if(Input()->ModifierIsPressed() && Input()->KeyPress(KEY_MOUSE_WHEEL_UP) && Ui()->MouseInside(&Button))
-		Value = std::clamp(Value + Increment, Min, Max);
+	{
+		DisplayValue = std::clamp(DisplayValue + Increment, Min, Max);
+		*pValue = DisplayValue;
+	}
 	if(Input()->ModifierIsPressed() && Input()->KeyPress(KEY_MOUSE_WHEEL_DOWN) && Ui()->MouseInside(&Button))
-		Value = std::clamp(Value - Increment, Min, Max);
+	{
+		DisplayValue = std::clamp(DisplayValue - Increment, Min, Max);
+		*pValue = DisplayValue;
+	}
 
 	char aBuf[256];
 	if(Scale == 1000)
-		str_format(aBuf, sizeof(aBuf), "%s: %.3f %s", pLabel, Value / (float)Scale, TCLocalize("ticks"));
+		str_format(aBuf, sizeof(aBuf), "%s: %.3f %s", pLabel, DisplayValue / (float)Scale, TCLocalize("ticks"));
 	else
-		str_format(aBuf, sizeof(aBuf), "%s: %.2f %s", pLabel, Value / (float)Scale, TCLocalize("ticks"));
+		str_format(aBuf, sizeof(aBuf), "%s: %.2f %s", pLabel, DisplayValue / (float)Scale, TCLocalize("ticks"));
 
 	CUIRect Label, ScrollBar;
 	Button.VSplitMid(&Label, &ScrollBar, std::min(10.0f, Button.w * 0.05f));
 	Ui()->DoLabel(&Label, aBuf, Label.h * CUi::ms_FontmodHeight * 0.8f, TEXTALIGN_ML);
 
-	const float Rel = (Value - Min) / (float)(Max - Min);
+	const int ClampedValue = std::clamp(DisplayValue, Min, Max);
+	const float Rel = (ClampedValue - Min) / (float)(Max - Min);
 	const float NewRel = Ui()->DoScrollbarH(pValue, &ScrollBar, Rel);
-	*pValue = (int)(Min + NewRel * (Max - Min) + 0.5f);
+	int NewValue = (int)(Min + NewRel * (Max - Min) + 0.5f);
+	if((NewValue == Min && *pValue < Min) || (NewValue == Max && *pValue > Max))
+		NewValue = *pValue;
+	*pValue = NewValue;
 }
 
 bool CMenus::DoSliderWithScaledValue(const void *pId, int *pOption, const CUIRect *pRect, const char *pStr, int Min, int Max, int Scale, const IScrollbarScale *pScale, unsigned Flags, const char *pSuffix)
@@ -1253,9 +1264,10 @@ void CMenus::RenderSettingsTClientSettings(CUIRect MainView)
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 
 	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_TcTranslateAuto, TCLocalize("Automatically translate incoming messages"), &g_Config.m_TcTranslateAuto, &Column, LineSize);
+	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_AcChatClickTranslate, TCLocalize("Click chat message to translate"), &g_Config.m_AcChatClickTranslate, &Column, LineSize);
 	CUIRect IncomingTargetBox;
 	Column.HSplitTop(LineSize + MarginExtraSmall, &IncomingTargetBox, &Column);
-	if(g_Config.m_TcTranslateAuto)
+	if(g_Config.m_TcTranslateAuto || g_Config.m_AcChatClickTranslate)
 	{
 		IncomingTargetBox.HSplitTop(MarginExtraSmall, nullptr, &IncomingTargetBox);
 		IncomingTargetBox.VSplitMid(&Label, &IncomingTargetBox);
@@ -6649,6 +6661,7 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		{"Off", AC_INPUTS_OFF},
 		{"aX30", AC_INPUTS_AX30},
 		{"aXv2", AC_INPUTS_AXV2},
+		{"aXv3", AC_INPUTS_AXV3},
 		{"AClient", AC_INPUTS_ACLIENT},
 		{"Fast", AC_INPUTS_FAST},
 		{"Best", AC_INPUTS_BEST},
@@ -6657,6 +6670,8 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		{"F", AC_INPUTS_F},
 		{"Cloud", AC_INPUTS_CLOUD},
 	};
+	constexpr int NUM_INPUT_DEFS = (int)std::size(s_aAllDefs);
+	constexpr int ALL_INPUTS_MASK = (1 << NUM_INPUT_DEFS) - 1;
 
 	if(s_ShowInputVisibilityEdit)
 	{
@@ -6673,20 +6688,22 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 		InnerPanel.HSplitTop(4.0f, nullptr, &InnerPanel);
 
-		static CButtonContainer s_aVisibilityToggleButtons[10];
+		static CButtonContainer s_aVisibilityToggleButtons[NUM_INPUT_DEFS];
 
 		CUIRect Row1, Row2;
 		InnerPanel.HSplitTop((InnerPanel.h - 3.0f) * 0.5f, &Row1, &InnerPanel);
 		InnerPanel.HSplitTop(3.0f, nullptr, &Row2);
 
 		const float Spacing = 3.0f;
-		const float W = (Row1.w - Spacing * 4.0f) / 5.0f;
-		for(int i = 0; i < 5; ++i)
+		const int FirstRowCount = (NUM_INPUT_DEFS + 1) / 2;
+		const int SecondRowCount = NUM_INPUT_DEFS - FirstRowCount;
+		const float W1 = (Row1.w - Spacing * (FirstRowCount - 1)) / (float)FirstRowCount;
+		for(int i = 0; i < FirstRowCount; ++i)
 		{
 			CUIRect B;
-			if(i < 4)
+			if(i < FirstRowCount - 1)
 			{
-				Row1.VSplitLeft(W, &B, &Row1);
+				Row1.VSplitLeft(W1, &B, &Row1);
 				Row1.VSplitLeft(Spacing, nullptr, &Row1);
 			}
 			else
@@ -6697,17 +6714,18 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 			if(DoButton_Menu(&s_aVisibilityToggleButtons[ModeVal], TCLocalize(s_aAllDefs[i].m_pName), IsVisible, &B, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL))
 			{
 				g_Config.m_AcInputsVisibleMask ^= (1 << ModeVal);
-				if((g_Config.m_AcInputsVisibleMask & 0x3FF) == 0)
+				if((g_Config.m_AcInputsVisibleMask & ALL_INPUTS_MASK) == 0)
 					g_Config.m_AcInputsVisibleMask = (1 << ModeVal);
 			}
 		}
 
-		for(int i = 5; i < 10; ++i)
+		const float W2 = (Row2.w - Spacing * (SecondRowCount - 1)) / (float)SecondRowCount;
+		for(int i = FirstRowCount; i < NUM_INPUT_DEFS; ++i)
 		{
 			CUIRect B;
-			if(i < 9)
+			if(i < NUM_INPUT_DEFS - 1)
 			{
-				Row2.VSplitLeft(W, &B, &Row2);
+				Row2.VSplitLeft(W2, &B, &Row2);
 				Row2.VSplitLeft(Spacing, nullptr, &Row2);
 			}
 			else
@@ -6718,7 +6736,7 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 			if(DoButton_Menu(&s_aVisibilityToggleButtons[ModeVal], TCLocalize(s_aAllDefs[i].m_pName), IsVisible, &B, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL))
 			{
 				g_Config.m_AcInputsVisibleMask ^= (1 << ModeVal);
-				if((g_Config.m_AcInputsVisibleMask & 0x3FF) == 0)
+				if((g_Config.m_AcInputsVisibleMask & ALL_INPUTS_MASK) == 0)
 					g_Config.m_AcInputsVisibleMask = (1 << ModeVal);
 			}
 		}
@@ -6727,9 +6745,9 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	Column.HSplitTop(LineSize, &Button, &Column);
 	{
-		static CButtonContainer s_aInputButtons[10];
+		static CButtonContainer s_aInputButtons[NUM_INPUT_DEFS];
 
-		SInputDef aShownDefs[10];
+		SInputDef aShownDefs[NUM_INPUT_DEFS];
 		int NumShown = 0;
 		for(const auto &Def : s_aAllDefs)
 		{
@@ -6874,6 +6892,72 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		{
 			Column.HSplitTop(LineSize, &Button, &Column);
 			DoTickAmountSlider(&g_Config.m_AcAXv2OthersAmount, &Button, TCLocalize("Others offset"), 0, 1000);
+			DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_AcFastInputOthersOnlyFrozen, TCLocalize("Only when frozen"), &g_Config.m_AcFastInputOthersOnlyFrozen, &Column, LineSize);
+		}
+	}
+	else if(g_Config.m_AcInputs == AC_INPUTS_AXV3)
+	{
+		Column.HSplitTop(MarginSmall, nullptr, &Column);
+		Column.HSplitTop(LineSize, &Button, &Column);
+		DoTickAmountSlider(&g_Config.m_AcAXv3InputAmount, &Button, TCLocalize("Prediction offset"), 0, 1000);
+
+		if(g_Config.m_AcAXv3AdaptiveJitter)
+		{
+			Column.HSplitTop(LineSize * 0.8f, &Label, &Column);
+			const float BaseTicks = g_Config.m_AcAXv3InputAmount / 100.0f;
+			const float AdaptTicks = AcInputs::AXv3_GetAdaptiveLatencyOffset(false);
+			char aAdaptBuf[96];
+			str_format(aAdaptBuf, sizeof(aAdaptBuf), "%.2f + %.2f = %.2f %s", BaseTicks, AdaptTicks, BaseTicks + AdaptTicks, TCLocalize("ticks"));
+			TextRender()->TextColor(0.72f, 0.86f, 1.0f, 0.90f);
+			Ui()->DoLabel(&Label, aAdaptBuf, Label.h * CUi::ms_FontmodHeight * 0.78f, TEXTALIGN_MR);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+		}
+
+		DoSplitHookMoveUI(false);
+
+		Column.HSplitTop(MarginSmall, nullptr, &Column);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_AcAXv3AdaptiveJitter, TCLocalize("Smart adaptive compensation"), &g_Config.m_AcAXv3AdaptiveJitter, &Column, LineSize);
+
+		Column.HSplitTop(MarginSmall, nullptr, &Column);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_AcAXv3CollisionClamp, TCLocalize("Boundary safety filter"), &g_Config.m_AcAXv3CollisionClamp, &Column, LineSize);
+
+		Column.HSplitTop(MarginSmall, nullptr, &Column);
+		Column.HSplitTop(LineSize, &Label, &Column);
+		Ui()->DoLabel(&Label, TCLocalize("Interpolation"), Label.h * CUi::ms_FontmodHeight * 0.8f, TEXTALIGN_ML);
+
+		Column.HSplitTop(MarginSmall, nullptr, &Column);
+		Column.HSplitTop(LineSize, &Button, &Column);
+		{
+			static CButtonContainer s_aAXv3InterpolationButtons[3];
+			static const char *s_apInterpolationNames[] = {"PCHIP", "Linear (1:1)", "Cubic"};
+			static const int s_aInterpolationValues[] = {1, 2, 3};
+
+			CUIRect ButtonsRect = Button;
+			const float Spacing = 2.0f;
+			const float InterpWidth = (ButtonsRect.w - Spacing * 2.0f) / 3.0f;
+			for(int i = 0; i < 3; ++i)
+			{
+				CUIRect InterpButton;
+				if(i < 2)
+				{
+					ButtonsRect.VSplitLeft(InterpWidth, &InterpButton, &ButtonsRect);
+					ButtonsRect.VSplitLeft(Spacing, nullptr, &ButtonsRect);
+				}
+				else
+					InterpButton = ButtonsRect;
+
+				int Corners = (i == 0) ? IGraphics::CORNER_L : ((i == 2) ? IGraphics::CORNER_R : IGraphics::CORNER_NONE);
+				if(DoButton_Menu(&s_aAXv3InterpolationButtons[i], TCLocalize(s_apInterpolationNames[i]), g_Config.m_AcAXv3Interpolation == s_aInterpolationValues[i], &InterpButton, BUTTONFLAG_LEFT, nullptr, Corners))
+					g_Config.m_AcAXv3Interpolation = s_aInterpolationValues[i];
+			}
+		}
+
+		Column.HSplitTop(MarginSmall, nullptr, &Column);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_AcAXv3Others, TCLocalize("aXv3 input others"), &g_Config.m_AcAXv3Others, &Column, LineSize);
+		if(g_Config.m_AcAXv3Others)
+		{
+			Column.HSplitTop(LineSize, &Button, &Column);
+			DoTickAmountSlider(&g_Config.m_AcAXv3OthersAmount, &Button, TCLocalize("Others offset"), 0, 1000);
 			DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_AcFastInputOthersOnlyFrozen, TCLocalize("Only when frozen"), &g_Config.m_AcFastInputOthersOnlyFrozen, &Column, LineSize);
 		}
 	}

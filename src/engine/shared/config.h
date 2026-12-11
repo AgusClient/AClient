@@ -73,6 +73,7 @@ enum
 	AC_INPUTS_ACLIENT = 7,
 	AC_INPUTS_AX30 = 8,
 	AC_INPUTS_AXV2 = 9,
+	AC_INPUTS_AXV3 = 10,
 };
 
 /**

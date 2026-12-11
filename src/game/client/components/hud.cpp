@@ -618,7 +618,8 @@ void CHud::RenderTextInfo()
 #endif
 	const bool ShowPred = g_Config.m_ClShowpred && Client()->State() != IClient::STATE_DEMOPLAYBACK;
 	const bool ShowFrametime = g_Config.m_AcShowFrametime != 0;
-	if(TextInfoEnabled && (Showfps || ShowPred || ShowFrametime || HudEditorActiveText))
+	const bool ShowPacketLoss = g_Config.m_AcShowPacketLoss != 0 && Client()->State() != IClient::STATE_DEMOPLAYBACK;
+	if(TextInfoEnabled && (Showfps || ShowPred || ShowFrametime || ShowPacketLoss || HudEditorActiveText))
 	{
 		const HudLayout::SModuleLayout TextLayout = HudLayout::Get(HudLayout::MODULE_TEXT_INFO, m_Width, m_Height);
 		const bool PosOverride = HudLayout::HasPositionOverride(HudLayout::MODULE_TEXT_INFO);
@@ -638,7 +639,7 @@ void CHud::RenderTextInfo()
 		}
 		const ColorRGBA TextCol = TextRender()->DefaultTextColor().WithMultipliedAlpha(Alpha);
 		const ColorRGBA OutlineCol = TextRender()->DefaultTextOutlineColor().WithMultipliedAlpha(Alpha);
-		const bool DrawPreviewAll = HudEditorActiveText && !Showfps && !ShowPred && !ShowFrametime;
+		const bool DrawPreviewAll = HudEditorActiveText && !Showfps && !ShowPred && !ShowFrametime && !ShowPacketLoss;
 
 		if(Showfps || DrawPreviewAll)
 		{
@@ -689,6 +690,31 @@ void CHud::RenderTextInfo()
 			str_format(aBuf, sizeof(aBuf), "%.1f", FrameTimeMs);
 			TextRender()->TextColor(TextCol);
 			TextRender()->Text(RightEdge - TextRender()->TextWidth(FontSize, aBuf, -1, -1.0f), NextY, FontSize, aBuf, -1.0f);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+			NextY += 15.0f * Scale;
+		}
+		if(ShowPacketLoss || DrawPreviewAll)
+		{
+			const float PacketLoss = DrawPreviewAll ? 0.0f : Client()->GetPacketLoss();
+			const int LossPct = std::clamp(round_to_int(PacketLoss), 0, 100);
+			static int s_LastLossPct = -1;
+			static float s_LastLossFontSize = -1.0f;
+			static float s_LastLossWidth = 0.0f;
+			static char s_aLossBuf[8] = "0";
+			if(LossPct != s_LastLossPct || std::abs(FontSize - s_LastLossFontSize) > 0.01f)
+			{
+				str_format(s_aLossBuf, sizeof(s_aLossBuf), "%d", LossPct);
+				s_LastLossWidth = TextRender()->TextWidth(FontSize, s_aLossBuf, -1, -1.0f);
+				s_LastLossPct = LossPct;
+				s_LastLossFontSize = FontSize;
+			}
+			ColorRGBA LossCol = TextCol;
+			if(LossPct >= 5)
+				LossCol = ColorRGBA(1.0f, 0.35f, 0.35f, Alpha);
+			else if(LossPct >= 1)
+				LossCol = ColorRGBA(1.0f, 0.85f, 0.25f, Alpha);
+			TextRender()->TextColor(LossCol);
+			TextRender()->Text(RightEdge - s_LastLossWidth, NextY, FontSize, s_aLossBuf, -1.0f);
 			TextRender()->TextColor(TextRender()->DefaultTextColor());
 		}
 	}
@@ -831,7 +857,7 @@ void CHud::RenderTextInfo()
 			float ProgressiveOffset = 0.0f;
 			float TeeSize = g_Config.m_TcFrozenHudTeeSize * FrozenScale;
 			int MaxTees = (int)(8.3f * (m_Width / m_Height) * 13.0f / std::max(1.0f, TeeSize));
-			if(!g_Config.m_ClShowfps && !g_Config.m_ClShowpred && !g_Config.m_AcShowFrametime)
+			if(!g_Config.m_ClShowfps && !g_Config.m_ClShowpred && !g_Config.m_AcShowFrametime && !g_Config.m_AcShowPacketLoss)
 				MaxTees = (int)(9.5f * (m_Width / m_Height) * 13.0f / std::max(1.0f, TeeSize));
 			MaxTees = std::max(1, MaxTees);
 			int MaxRows = g_Config.m_TcFrozenMaxRows;

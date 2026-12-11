@@ -483,7 +483,7 @@ void CInfoMessages::OnRender()
 #endif
 	const float BoxW = 120.0f * Scale;
 	const float StartX = PosOverride ? (std::clamp(Layout.m_X, 0.0f, std::max(0.0f, HudWidth - BoxW)) + BoxW) * HudToInfo : (Width - 10.0f);
-	const float StartY = PosOverride ? (std::clamp(Layout.m_Y, 0.0f, std::max(0.0f, HudHeight - 22.0f * Scale)) * HudToInfo) : (30.0f + (Showfps ? 100.0f : 0.0f) + (g_Config.m_ClShowpred && Client()->State() != IClient::STATE_DEMOPLAYBACK ? 100.0f : 0.0f) + (g_Config.m_AcShowFrametime ? 100.0f : 0.0f));
+	const float StartY = PosOverride ? (std::clamp(Layout.m_Y, 0.0f, std::max(0.0f, HudHeight - 22.0f * Scale)) * HudToInfo) : (30.0f + (Showfps ? 100.0f : 0.0f) + (g_Config.m_ClShowpred && Client()->State() != IClient::STATE_DEMOPLAYBACK ? 100.0f : 0.0f) + (g_Config.m_AcShowFrametime ? 100.0f : 0.0f) + (g_Config.m_AcShowPacketLoss && Client()->State() != IClient::STATE_DEMOPLAYBACK ? 100.0f : 0.0f));
 
 	bool RenderedAny = false;
 	float y = StartY;

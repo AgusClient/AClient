@@ -533,9 +533,14 @@ struct STranslateCacheEntry
 	bool m_Valid = false;
 };
 
-constexpr int TRANSLATE_CACHE_SIZE = 32;
-STranslateCacheEntry gs_aTranslateCache[TRANSLATE_CACHE_SIZE];
-int gs_TranslateCacheWriteIdx = 0;
+constexpr int TRANSLATE_CACHE_BUCKETS = 32;
+constexpr int TRANSLATE_CACHE_WAYS = 2;
+struct STranslateCacheBucket
+{
+	STranslateCacheEntry m_aWays[TRANSLATE_CACHE_WAYS];
+	int m_NextWay = 0;
+};
+STranslateCacheBucket gs_aTranslateCache[TRANSLATE_CACHE_BUCKETS];
 
 uint64_t HashTranslateKey(const char *pTarget, const char *pSource)
 {
@@ -557,14 +562,18 @@ uint64_t HashTranslateKey(const char *pTarget, const char *pSource)
 
 bool LookupTranslateCache(const char *pTarget, const char *pSource, CTranslateResponse &Out)
 {
+	if(!pSource || !pSource[0] || !pTarget || !pTarget[0])
+		return false;
 	const uint64_t Hash = HashTranslateKey(pTarget, pSource);
-	for(const auto &Entry : gs_aTranslateCache)
+	const STranslateCacheBucket &Bucket = gs_aTranslateCache[Hash & (TRANSLATE_CACHE_BUCKETS - 1)];
+	for(const auto &Entry : Bucket.m_aWays)
 	{
 		if(Entry.m_Valid && Entry.m_Hash == Hash && str_comp_nocase(Entry.m_aTarget, pTarget) == 0 && str_comp(Entry.m_aSource, pSource) == 0)
 		{
 			str_copy(Out.m_Text, Entry.m_aTranslated);
 			str_copy(Out.m_Language, Entry.m_aLanguage);
 			Out.m_Error = false;
+			Out.m_Pending = false;
 			return true;
 		}
 	}
@@ -576,7 +585,8 @@ void StoreTranslateCache(const char *pTarget, const char *pSource, const CTransl
 	if(!pSource || !pSource[0] || !pTarget || !pTarget[0] || Res.m_Error)
 		return;
 	const uint64_t Hash = HashTranslateKey(pTarget, pSource);
-	for(auto &Entry : gs_aTranslateCache)
+	STranslateCacheBucket &Bucket = gs_aTranslateCache[Hash & (TRANSLATE_CACHE_BUCKETS - 1)];
+	for(auto &Entry : Bucket.m_aWays)
 	{
 		if(Entry.m_Valid && Entry.m_Hash == Hash && str_comp_nocase(Entry.m_aTarget, pTarget) == 0 && str_comp(Entry.m_aSource, pSource) == 0)
 		{
@@ -585,8 +595,8 @@ void StoreTranslateCache(const char *pTarget, const char *pSource, const CTransl
 			return;
 		}
 	}
-	STranslateCacheEntry &Slot = gs_aTranslateCache[gs_TranslateCacheWriteIdx];
-	gs_TranslateCacheWriteIdx = (gs_TranslateCacheWriteIdx + 1) % TRANSLATE_CACHE_SIZE;
+	STranslateCacheEntry &Slot = Bucket.m_aWays[Bucket.m_NextWay];
+	Bucket.m_NextWay ^= 1;
 	Slot.m_Valid = true;
 	Slot.m_Hash = Hash;
 	str_copy(Slot.m_aTarget, pTarget);
@@ -618,11 +628,19 @@ bool ShouldSkipAutoTranslate(const char *pText)
 
 void CTranslate::Translate(CChat::CLine &Line, bool ShowProgress)
 {
+	if(Line.m_ClientId == CChat::CLIENT_MSG || Line.m_aText[0] == '\0')
+		return;
+	if(Line.m_pTranslateResponse != nullptr && Line.m_pTranslateResponse->m_Pending)
+		return;
+
 	auto CachedResp = std::make_shared<CTranslateResponse>();
 	if(LookupTranslateCache(g_Config.m_TcTranslateTarget, Line.m_aText, *CachedResp))
 	{
+		CachedResp->m_Pending = false;
+		str_copy(CachedResp->m_aTarget, g_Config.m_TcTranslateTarget);
+		Line.m_TranslateHidden = false;
 		Line.m_pTranslateResponse = std::move(CachedResp);
-		GameClient()->m_Chat.RebuildChat();
+		GameClient()->m_Chat.RebuildLine(Line);
 		return;
 	}
 
@@ -634,7 +652,6 @@ void CTranslate::Translate(CChat::CLine &Line, bool ShowProgress)
 	CTranslateJob Job;
 	Job.m_pLine = &Line;
 	Job.m_pTranslateResponse = std::move(CachedResp);
-	Job.m_pLine->m_pTranslateResponse = Job.m_pTranslateResponse;
 
 	Job.m_pBackend = CreateTranslateBackend(*Http(), Job.m_pLine->m_aText, g_Config.m_TcTranslateTarget);
 	if(!Job.m_pBackend)
@@ -642,6 +659,11 @@ void CTranslate::Translate(CChat::CLine &Line, bool ShowProgress)
 		GameClient()->m_Chat.Echo("Invalid translate backend");
 		return;
 	}
+
+	Job.m_pTranslateResponse->m_Pending = true;
+	str_copy(Job.m_pTranslateResponse->m_aTarget, g_Config.m_TcTranslateTarget);
+	Line.m_TranslateHidden = false;
+	Job.m_pLine->m_pTranslateResponse = Job.m_pTranslateResponse;
 
 	if(ShowProgress)
 	{
@@ -656,7 +678,7 @@ void CTranslate::Translate(CChat::CLine &Line, bool ShowProgress)
 	m_vJobs.emplace_back(std::move(Job));
 
 	if(ShowProgress)
-		GameClient()->m_Chat.RebuildChat();
+		GameClient()->m_Chat.RebuildLine(Line);
 }
 
 void CTranslate::OnRender()
@@ -685,6 +707,7 @@ void CTranslate::OnRender()
 		const std::optional<bool> Done = Job.m_pBackend->Update(*Job.m_pTranslateResponse);
 		if(!Done.has_value())
 			return false; // Keep ongoing tasks
+		Job.m_pTranslateResponse->m_Pending = false;
 		if(*Done)
 		{
 			if(str_comp_nocase(Job.m_pLine->m_aText, Job.m_pTranslateResponse->m_Text) == 0) // Check for no translation difference
@@ -699,7 +722,7 @@ void CTranslate::OnRender()
 			str_copy(Job.m_pTranslateResponse->m_Text, aBuf);
 		}
 		Job.m_pLine->m_Time = Time;
-		GameClient()->m_Chat.RebuildChat();
+		GameClient()->m_Chat.RebuildLine(*Job.m_pLine);
 		return true;
 	};
 	m_vJobs.erase(std::remove_if(m_vJobs.begin(), m_vJobs.end(), ForEach), m_vJobs.end());

@@ -1946,7 +1946,8 @@ void CGameClient::OnNewSnapshot(bool DummySwapped)
 	if(!DummySwapped && Client()->State() == IClient::STATE_ONLINE)
 	{
 		const int TickDelta = Client()->GameTick(g_Config.m_ClDummy) - Client()->PrevGameTick(g_Config.m_ClDummy);
-		AcInputs::AX30_UpdateSnapshotArrival(time_get(), time_freq(), TickDelta, Client()->GameTickSpeed());
+		AcInputs::AX30_UpdateSnapshotArrival(time_get(), time_freq(), TickDelta, Client()->GameTickSpeed(), g_Config.m_ClDummy);
+		AcInputs::AXv3_UpdatePacketLoss(Client()->GetPacketLoss());
 	}
 
 	ProcessEvents();
@@ -3035,8 +3036,9 @@ void CGameClient::OnPredict()
 	int FinalTickSelf = FinalTickRegular + FastInputTicksSelf; // the final tick for just our local tee
 	int FinalTickSelfMove = FinalTickRegular + FastInputMoveTicksSelf; // the final movement/render tick for just our local tee
 	int FinalTickOthers = FinalTickRegular + FastInputTicksOthers; // the final tick for all other tees
-	const int LookaheadTicksSelf = ((g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2) && FastInputTicksSelf > 0) ? 1 : 0;
-	const int LookaheadTicksOthers = ((g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2) && FastInputTicksOthers > 0) ? 1 : 0;
+	const bool NeedsLookahead = g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2 || g_Config.m_AcInputs == AC_INPUTS_AXV3;
+	const int LookaheadTicksSelf = (NeedsLookahead && FastInputTicksSelf > 0) ? 1 : 0;
+	const int LookaheadTicksOthers = (NeedsLookahead && FastInputTicksOthers > 0) ? 1 : 0;
 	int FinalTickMax = std::max(FinalTickSelf + LookaheadTicksSelf, FinalTickOthers + LookaheadTicksOthers);
 
 	int LocalTee = g_Config.m_ClDummy ^ m_IsDummySwapping;
@@ -3055,6 +3057,7 @@ void CGameClient::OnPredict()
 			m_aClients[i].m_aPredHookState[StartTick % 200] = pChar->Core()->m_HookState;
 			m_aClients[i].m_aPredHookedPlayer[StartTick % 200] = pChar->Core()->HookedPlayer();
 			m_aClients[i].m_aPredTick[StartTick % 200] = StartTick;
+			m_aClients[i].m_MaxPredTick = StartTick;
 		}
 	}
 
@@ -3183,6 +3186,7 @@ void CGameClient::OnPredict()
 				m_aClients[i].m_aPredHookState[Tick % 200] = pChar->Core()->m_HookState;
 				m_aClients[i].m_aPredHookedPlayer[Tick % 200] = pChar->Core()->HookedPlayer();
 				m_aClients[i].m_aPredTick[Tick % 200] = Tick;
+				m_aClients[i].m_MaxPredTick = Tick;
 			}
 
 		// check if we want to trigger effects
@@ -3829,6 +3833,7 @@ void CGameClient::CClientData::Reset()
 	std::fill(std::begin(m_aPredHookState), std::end(m_aPredHookState), 0);
 	std::fill(std::begin(m_aPredHookedPlayer), std::end(m_aPredHookedPlayer), -1);
 	std::fill(std::begin(m_aPredTick), std::end(m_aPredTick), 0);
+	m_MaxPredTick = -1;
 	m_SpecCharPresent = false;
 	m_SpecChar = vec2(0.0f, 0.0f);
 
@@ -5149,7 +5154,7 @@ vec2 CGameClient::GetSmoothPos(int ClientId)
 	const float FastInputOffsetTicks = IsLocal ? AcInputs::EffectiveOffsetTicksMove(false) : (AllowedOthers ? AcInputs::EffectiveOffsetTicks(true) : 0.0f);
 	const int FastInputTicks = IsLocal ? AcInputs::PredictionTicks(FastInputOffsetTicks) : (AllowedOthers ? AcInputs::PredictionTicksOthers(FastInputOffsetTicks) : 0);
 	const bool FastInputOthers = AllowedOthers && AcInputs::AnyOthers();
-	const bool BestInputInterpolationEnabled = (g_Config.m_AcInputs == AC_INPUTS_BEST || g_Config.m_AcInputs == AC_INPUTS_ACLIENT || g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2) && FastInputTicks > 0 && (IsLocal || FastInputOthers);
+	const bool BestInputInterpolationEnabled = (g_Config.m_AcInputs == AC_INPUTS_BEST || g_Config.m_AcInputs == AC_INPUTS_ACLIENT || g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2 || g_Config.m_AcInputs == AC_INPUTS_AXV3) && FastInputTicks > 0 && (IsLocal || FastInputOthers);
 	if(!IsLocal && FastInputTicks > 0 && AcInputs::ImmediateOthers())
 		return GetFastInputPos(ClientId);
 
@@ -5194,11 +5199,18 @@ vec2 CGameClient::GetFastInputPos(int ClientId)
 	const bool AllowedOthers = !IsLocalForFastInput && (!g_Config.m_AcFastInputOthersOnlyFrozen || IsPlayerFrozen(ClientId));
 	const float FastInputOffsetTicks = IsLocalForFastInput ? AcInputs::EffectiveOffsetTicksMove(false) : (AllowedOthers ? AcInputs::EffectiveOffsetTicks(true) : 0.0f);
 	const int FastInputTicks = IsLocalForFastInput ? AcInputs::PredictionTicks(FastInputOffsetTicks) : (AllowedOthers ? AcInputs::PredictionTicksOthers(FastInputOffsetTicks) : 0);
-	const bool BestInputInterpolationEnabled = (g_Config.m_AcInputs == AC_INPUTS_BEST || g_Config.m_AcInputs == AC_INPUTS_ACLIENT || g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2) && FastInputTicks > 0;
+	const bool BestInputInterpolationEnabled = (g_Config.m_AcInputs == AC_INPUTS_BEST || g_Config.m_AcInputs == AC_INPUTS_ACLIENT || g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2 || g_Config.m_AcInputs == AC_INPUTS_AXV3) && FastInputTicks > 0;
+	const int BasePredTick = PredTick;
 	AcInputs::ApplyOffset(FastInputOffsetTicks, PredTick, PredIntraTick);
 
-	const int MaxTick = Client()->PredGameTick(g_Config.m_ClDummy) + FastInputTicks;
-	const int LookaheadTicks = ((g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2) && FastInputTicks > 0) ? 1 : 0;
+	const int MaxTick = BasePredTick + FastInputTicks;
+	const int LatestValidTick = m_aClients[ClientId].m_MaxPredTick;
+	if(LatestValidTick >= BasePredTick && PredTick > LatestValidTick)
+	{
+		PredTick = LatestValidTick;
+		PredIntraTick = 1.0f;
+	}
+	const int LookaheadTicks = ((g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2 || g_Config.m_AcInputs == AC_INPUTS_AXV3) && FastInputTicks > 0) ? 1 : 0;
 	const int MaxLookaheadTick = MaxTick + LookaheadTicks;
 	if(PredTick > 0 && PredTick <= MaxTick &&
 		m_aClients[ClientId].m_aPredTick[(PredTick - 1) % 200] == PredTick - 1 &&
@@ -5238,6 +5250,24 @@ vec2 CGameClient::GetFastInputPos(int ClientId)
 				Pos = AcInputs::AXv2_FilterBoundary(P0, Pos, Collision());
 			}
 		}
+		else if(g_Config.m_AcInputs == AC_INPUTS_AXV3)
+		{
+			const vec2 P0 = m_aClients[ClientId].m_aPredPos[(PredTick - 1) % 200];
+			const vec2 P1 = m_aClients[ClientId].m_aPredPos[PredTick % 200];
+			const vec2 Vel0 = m_aClients[ClientId].m_aPredVel[(PredTick - 1) % 200];
+			const vec2 Vel1 = m_aClients[ClientId].m_aPredVel[PredTick % 200];
+			const vec2 P_prev = (PredTick >= 2 && m_aClients[ClientId].m_aPredTick[(PredTick - 2) % 200] == PredTick - 2) ?
+				m_aClients[ClientId].m_aPredPos[(PredTick - 2) % 200] : P0;
+			const vec2 P_next = (PredTick + 1 <= MaxLookaheadTick && m_aClients[ClientId].m_aPredTick[(PredTick + 1) % 200] == PredTick + 1) ?
+				m_aClients[ClientId].m_aPredPos[(PredTick + 1) % 200] : P1;
+
+			Pos = AcInputs::AXv3_EvaluateTrajectory(P_prev, P0, P1, P_next, Vel0, Vel1, true, PredIntraTick, g_Config.m_AcAXv3Interpolation);
+
+			if(g_Config.m_AcAXv3CollisionClamp)
+			{
+				Pos = AcInputs::AXv3_FilterBoundary(P0, Pos, Collision());
+			}
+		}
 		else
 		{
 			Pos = AcInputs::BestInterpolate(m_aClients[ClientId].m_aPredPos[(PredTick - 1) % 200], m_aClients[ClientId].m_aPredPos[PredTick % 200], PredIntraTick, BestInputInterpolationEnabled);
@@ -5272,7 +5302,8 @@ bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutH
 		return false;
 
 	const int BaseTick = Client()->PredGameTick(g_Config.m_ClDummy);
-	float PredIntraTick = Client()->PredIntraGameTick(g_Config.m_ClDummy);
+	const float BaseIntra = std::clamp(Client()->PredIntraGameTick(g_Config.m_ClDummy), 0.0f, 1.0f);
+	float PredIntraTick = BaseIntra;
 	int PredTick = BaseTick;
 	AcInputs::ApplyOffset(FastInputOffsetTicks, PredTick, PredIntraTick);
 
@@ -5287,8 +5318,72 @@ bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutH
 		m_aClients[ClientId].m_aPredTick[PredTick % 200] != PredTick)
 		return false;
 
-	const int State0 = m_aClients[ClientId].m_aPredHookState[(PredTick - 1) % 200];
-	const int State1 = m_aClients[ClientId].m_aPredHookState[PredTick % 200];
+	int SampleTick = PredTick;
+	float SampleIntra = std::clamp(PredIntraTick, 0.0f, 1.0f);
+	int State0 = m_aClients[ClientId].m_aPredHookState[(SampleTick - 1) % 200];
+	int State1 = m_aClients[ClientId].m_aPredHookState[SampleTick % 200];
+	if(State1 == HOOK_IDLE)
+	{
+		OutHookActive = false;
+		OutHookGrabbed = false;
+		OutHookPos = m_aClients[ClientId].m_RenderPos;
+		OutGrabbedHookPos = OutHookPos;
+		return true;
+	}
+
+	/*
+	 * NOTA DE FIX - BUGS DE AIR-HOOK CON HOOK OFFSET ALTO (NO BORRAR):
+	 *
+	 * Existen dos fallos opuestos que aparecen al tocar esta funcion:
+	 *   1) Air-hook invisible: en fisica DDNet, un hook al aire o contra pared
+	 *      no hookeable solo vive ~3-7 ticks (HOOK_FLYING -> HOOK_RETRACT_START..END)
+	 *      antes de quedar en HOOK_RETRACTED (-1) mientras se mantiene clic derecho.
+	 *      Con Hook offset alto (ac_tick_input_hook_amount), PredTick ya cae en
+	 *      HOOK_RETRACTED desde el primer frame y el hook nunca se ve si solo se
+	 *      oculta cuando State1 <= 0.
+	 *   2) Hook repetido / multiples lanzamientos al mantener clic derecho:
+	 *      ocurre si se agrega un fallback artificial (LastActiveTick / buffer
+	 *      m_aPredLastActiveHookTick) durante HOOK_RETRACTED, o si se cambia a
+	 *      RecoveryTick recien cuando State1 == HOOK_RETRACTED (con offsets de
+	 *      ~4-7 ticks salta hacia atras en el tiempo y reproduce el hook otra vez).
+	 *
+	 * Regla de fix para mantener ambos casos resueltos en O(1):
+	 *   - State1 == HOOK_IDLE: ocultar de inmediato (OutHookActive = false).
+	 *   - State1 == HOOK_GRABBED: dejar PredTick completo (Hook offset) para agarre
+	 *     instantaneo en bloques y tees.
+	 *   - State1 != HOOK_GRABBED y PredTick > BaseTick: usar siempre una unica linea
+	 *     temporal monotona RecoveryOffsetTicks = clamp(MoveOffsetTicks, 1.0f, 3.0f)
+	 *     cuando sea menor a FastInputOffsetTicks (nunca esperar a HOOK_RETRACTED).
+	 *   - Si tras ese muestreo State1 <= 0 (HOOK_RETRACTED o HOOK_IDLE): ocultar de
+	 *     inmediato (OutHookActive = false). NO reintroducir LastActiveTick ni buffers
+	 *     de retencion artificial del hook.
+	 */
+	if(State1 != HOOK_GRABBED && PredTick > BaseTick)
+	{
+		const float MoveOffsetTicks = IsLocalForFastInput ? AcInputs::EffectiveOffsetTicksMove(false) : FastInputOffsetTicks;
+		const float RecoveryOffsetTicks = std::clamp(MoveOffsetTicks, 1.0f, 3.0f);
+		if(RecoveryOffsetTicks < FastInputOffsetTicks)
+		{
+			int RecoveryTick = BaseTick;
+			float RecoveryIntra = BaseIntra;
+			AcInputs::ApplyOffset(RecoveryOffsetTicks, RecoveryTick, RecoveryIntra);
+			if(RecoveryTick >= PredTick)
+			{
+				RecoveryTick = PredTick - 1;
+				RecoveryIntra = 1.0f;
+			}
+			if(RecoveryTick > 0 &&
+				m_aClients[ClientId].m_aPredTick[(RecoveryTick - 1) % 200] == RecoveryTick - 1 &&
+				m_aClients[ClientId].m_aPredTick[RecoveryTick % 200] == RecoveryTick)
+			{
+				SampleTick = RecoveryTick;
+				SampleIntra = std::clamp(RecoveryIntra, 0.0f, 1.0f);
+				State0 = m_aClients[ClientId].m_aPredHookState[(SampleTick - 1) % 200];
+				State1 = m_aClients[ClientId].m_aPredHookState[SampleTick % 200];
+			}
+		}
+	}
+
 	if(State1 <= 0)
 	{
 		OutHookActive = false;
@@ -5299,18 +5394,18 @@ bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutH
 	}
 
 	OutHookActive = true;
-	const vec2 H1 = m_aClients[ClientId].m_aPredHookPos[PredTick % 200];
+	const vec2 H1 = m_aClients[ClientId].m_aPredHookPos[SampleTick % 200];
 	vec2 H0;
 	if(State0 > 0)
 	{
-		H0 = m_aClients[ClientId].m_aPredHookPos[(PredTick - 1) % 200];
+		H0 = m_aClients[ClientId].m_aPredHookPos[(SampleTick - 1) % 200];
 	}
 	else
 	{
 		const vec2 RenderPos = m_aClients[ClientId].m_RenderPos;
-		H0 = (distance(RenderPos, H1) <= 350.0f) ? RenderPos : m_aClients[ClientId].m_aPredPos[(PredTick - 1) % 200];
+		H0 = (distance(RenderPos, H1) <= 350.0f) ? RenderPos : m_aClients[ClientId].m_aPredPos[(SampleTick - 1) % 200];
 	}
-	const int HookedPlayer1 = (State1 == HOOK_GRABBED) ? m_aClients[ClientId].m_aPredHookedPlayer[PredTick % 200] : -1;
+	const int HookedPlayer1 = (State1 == HOOK_GRABBED) ? m_aClients[ClientId].m_aPredHookedPlayer[SampleTick % 200] : -1;
 	OutHookedPlayer = HookedPlayer1;
 	OutHookGrabbed = (State1 == HOOK_GRABBED && HookedPlayer1 < 0);
 	OutGrabbedHookPos = H1;
@@ -5320,7 +5415,7 @@ bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutH
 		return true;
 	}
 
-	OutHookPos = mix(H0, H1, std::clamp(PredIntraTick, 0.0f, 1.0f));
+	OutHookPos = mix(H0, H1, SampleIntra);
 	return true;
 }
 vec2 CGameClient::GetFreezePos(int ClientId)
@@ -5371,15 +5466,22 @@ vec2 CGameClient::GetFreezePos(int ClientId)
 	const int FastInputTicks = IsLocalForFastInput ? AcInputs::PredictionTicks(FastInputOffsetTicks) : (AllowedOthers ? AcInputs::PredictionTicksOthers(FastInputOffsetTicks) : 0);
 	const bool FastInputOthers = AllowedOthers && AcInputs::AnyOthers();
 	const bool ApplyFastInput = (IsLocalForFastInput && AcInputs::IsActive()) || (!IsLocalForFastInput && FastInputOthers);
-	const bool BestInputInterpolationEnabled = (g_Config.m_AcInputs == AC_INPUTS_BEST || g_Config.m_AcInputs == AC_INPUTS_ACLIENT || g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2) && ApplyFastInput;
+	const bool BestInputInterpolationEnabled = (g_Config.m_AcInputs == AC_INPUTS_BEST || g_Config.m_AcInputs == AC_INPUTS_ACLIENT || g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2 || g_Config.m_AcInputs == AC_INPUTS_AXV3) && ApplyFastInput;
 
+	const int BaseSmoothTick = SmoothTick;
 	if(ApplyFastInput && FastInputTicks > 0)
 	{
 		AcInputs::ApplyOffset(FastInputOffsetTicks, SmoothTick, SmoothIntra);
 	}
 
 	const int MaxTick = Client()->PredGameTick(g_Config.m_ClDummy) + FastInputTicks;
-	const int LookaheadTicks = ((g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2) && ApplyFastInput && FastInputTicks > 0) ? 1 : 0;
+	const int LatestValidTick = m_aClients[ClientId].m_MaxPredTick;
+	if(LatestValidTick >= BaseSmoothTick && SmoothTick > LatestValidTick)
+	{
+		SmoothTick = LatestValidTick;
+		SmoothIntra = 1.0f;
+	}
+	const int LookaheadTicks = ((g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2 || g_Config.m_AcInputs == AC_INPUTS_AXV3) && ApplyFastInput && FastInputTicks > 0) ? 1 : 0;
 	const int MaxLookaheadTick = MaxTick + LookaheadTicks;
 	if(SmoothTick > 0 && SmoothTick <= MaxTick &&
 		m_aClients[ClientId].m_aPredTick[(SmoothTick - 1) % 200] == SmoothTick - 1 &&
@@ -5412,6 +5514,21 @@ vec2 CGameClient::GetFreezePos(int ClientId)
 			Pos = AcInputs::AXv2_EvaluateTrajectory(P_prev, P0, P1, P_next, Vel0, Vel1, true, SmoothIntra, g_Config.m_AcAXv2Interpolation);
 			if(g_Config.m_AcAXv2CollisionClamp)
 				Pos = AcInputs::AXv2_FilterBoundary(P0, Pos, Collision());
+		}
+		else if(g_Config.m_AcInputs == AC_INPUTS_AXV3 && ApplyFastInput)
+		{
+			const vec2 P0 = m_aClients[ClientId].m_aPredPos[(SmoothTick - 1) % 200];
+			const vec2 P1 = m_aClients[ClientId].m_aPredPos[SmoothTick % 200];
+			const vec2 Vel0 = m_aClients[ClientId].m_aPredVel[(SmoothTick - 1) % 200];
+			const vec2 Vel1 = m_aClients[ClientId].m_aPredVel[SmoothTick % 200];
+			const vec2 P_prev = (SmoothTick >= 2 && m_aClients[ClientId].m_aPredTick[(SmoothTick - 2) % 200] == SmoothTick - 2) ?
+				m_aClients[ClientId].m_aPredPos[(SmoothTick - 2) % 200] : P0;
+			const vec2 P_next = (SmoothTick + 1 <= MaxLookaheadTick && m_aClients[ClientId].m_aPredTick[(SmoothTick + 1) % 200] == SmoothTick + 1) ?
+				m_aClients[ClientId].m_aPredPos[(SmoothTick + 1) % 200] : P1;
+
+			Pos = AcInputs::AXv3_EvaluateTrajectory(P_prev, P0, P1, P_next, Vel0, Vel1, true, SmoothIntra, g_Config.m_AcAXv3Interpolation);
+			if(g_Config.m_AcAXv3CollisionClamp)
+				Pos = AcInputs::AXv3_FilterBoundary(P0, Pos, Collision());
 		}
 		else
 		{

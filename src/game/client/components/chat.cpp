@@ -41,7 +41,18 @@ CChat::CLine::CLine()
 {
 	m_TextContainerIndex.Reset();
 	m_QuadContainerIndex = -1;
+	m_aBoxWidth[0] = 0.0f;
+	m_aBoxWidth[1] = 0.0f;
+	m_aInviteBtnOffsetX[0] = 0.0f;
+	m_aInviteBtnOffsetX[1] = 0.0f;
+	m_aInviteBtnOffsetY[0] = 0.0f;
+	m_aInviteBtnOffsetY[1] = 0.0f;
+	m_aInviteBtnH[0] = 0.0f;
+	m_aInviteBtnH[1] = 0.0f;
 	m_PreparedOffsetType = -1;
+	m_InviteTeam = 0;
+	m_InviteIgnored = false;
+	m_TranslateHidden = false;
 }
 
 void CChat::CLine::Reset(CChat &This)
@@ -53,8 +64,19 @@ void CChat::CLine::Reset(CChat &This)
 	m_aText[0] = '\0';
 	m_aName[0] = '\0';
 	m_Friend = false;
+	m_aBoxWidth[0] = 0.0f;
+	m_aBoxWidth[1] = 0.0f;
+	m_aInviteBtnOffsetX[0] = 0.0f;
+	m_aInviteBtnOffsetX[1] = 0.0f;
+	m_aInviteBtnOffsetY[0] = 0.0f;
+	m_aInviteBtnOffsetY[1] = 0.0f;
+	m_aInviteBtnH[0] = 0.0f;
+	m_aInviteBtnH[1] = 0.0f;
 	m_PreparedOffsetType = -1;
 	m_TimesRepeated = 0;
+	m_InviteTeam = 0;
+	m_InviteIgnored = false;
+	m_TranslateHidden = false;
 	m_pManagedTeeRenderInfo = nullptr;
 	m_pTranslateResponse = nullptr;
 }
@@ -123,18 +145,34 @@ void CChat::UnregisterCommand(const char *pName)
 	m_vServerCommands.erase(std::remove_if(m_vServerCommands.begin(), m_vServerCommands.end(), [pName](const CCommand &Command) { return str_comp(Command.m_aName, pName) == 0; }), m_vServerCommands.end());
 }
 
+void CChat::RebuildLine(CLine &Line)
+{
+	if(!Line.m_Initialized)
+		return;
+	TextRender()->DeleteTextContainer(Line.m_TextContainerIndex);
+	Graphics()->DeleteQuadContainer(Line.m_QuadContainerIndex);
+	Line.m_aYOffset[0] = -1.0f;
+	Line.m_aYOffset[1] = -1.0f;
+	Line.m_aBoxWidth[0] = 0.0f;
+	Line.m_aBoxWidth[1] = 0.0f;
+	Line.m_aInviteBtnOffsetX[0] = 0.0f;
+	Line.m_aInviteBtnOffsetX[1] = 0.0f;
+	Line.m_aInviteBtnOffsetY[0] = 0.0f;
+	Line.m_aInviteBtnOffsetY[1] = 0.0f;
+	Line.m_aInviteBtnH[0] = 0.0f;
+	Line.m_aInviteBtnH[1] = 0.0f;
+	Line.m_PreparedOffsetType = -1;
+}
+
 void CChat::RebuildChat()
 {
+	TextRender()->DeleteTextContainer(m_AcceptTextContainer);
+	TextRender()->DeleteTextContainer(m_IgnoreTextContainer);
+	m_InviteBtnCachedFontSize = -1.0f;
+	m_InviteBtnCachedScreenH = -1;
 	for(auto &Line : m_aLines)
 	{
-		if(!Line.m_Initialized)
-			continue;
-		TextRender()->DeleteTextContainer(Line.m_TextContainerIndex);
-		Graphics()->DeleteQuadContainer(Line.m_QuadContainerIndex);
-		// recalculate sizes
-		Line.m_aYOffset[0] = -1.0f;
-		Line.m_aYOffset[1] = -1.0f;
-		Line.m_PreparedOffsetType = -1;
+		RebuildLine(Line);
 	}
 }
 
@@ -190,6 +228,7 @@ void CChat::Reset()
 	m_IsInputCensored = false;
 	m_EditingNewLine = true;
 	m_ServerSupportsCommandInfo = false;
+	m_vPendingInviteCommands.clear();
 	m_LastInviteTeam = 0;
 	m_aLastInviteSender[0] = '\0';
 	m_aLastTaggedPlayer[0] = '\0';
@@ -202,6 +241,14 @@ void CChat::Reset()
 		m_aLastAfkReplyTime[i] = 0;
 	m_ServerCommandsNeedSorting = false;
 	m_aCurrentInputText[0] = '\0';
+	m_NumVisibleHits = 0;
+	m_PressedAcceptLineIdx = -1;
+	m_PressedIgnoreLineIdx = -1;
+	m_PressedTranslateLineIdx = -1;
+	TextRender()->DeleteTextContainer(m_AcceptTextContainer);
+	TextRender()->DeleteTextContainer(m_IgnoreTextContainer);
+	m_InviteBtnCachedFontSize = -1.0f;
+	m_InviteBtnCachedScreenH = -1;
 	DisableMode();
 	m_vServerCommands.clear();
 	m_vPendingInviteCommands.clear();
@@ -361,6 +408,8 @@ void CChat::OnConsoleInit()
 	Console()->Register("greet_last", "?r[custom_message]", CFGFLAG_CLIENT, ConGreetLast, this, "Saludar a la ultima persona que te taggeo o susurro");
 	Console()->Register("say_greet", "?r[custom_message]", CFGFLAG_CLIENT, ConGreetLast, this, "Saludar a la ultima persona que te taggeo o susurro");
 	Console()->Register("greet", "?r[custom_message]", CFGFLAG_CLIENT, ConGreetLast, this, "Saludar a la ultima persona que te taggeo o susurro");
+	Console()->Register("greet_friends", "?r[custom_message]", CFGFLAG_CLIENT, ConGreetFriends, this, "Saludar a todos tus amigos agregados conectados en el servidor");
+	Console()->Register("greet_team", "i[team] ?r[custom_message]", CFGFLAG_CLIENT, ConGreetTeam, this, "Saludar a todos los integrantes de un equipo (1-127)");
 }
 
 void CChat::OnInit()
@@ -372,6 +421,190 @@ void CChat::OnInit()
 	Console()->Chain("ac_silent_typing", ConchainSilentTyping, this);
 	Console()->Chain("ac_hide_chat_bubbles", ConchainSilentTyping, this);
 	Console()->Chain("ac_chat_max_lines", ConchainChatMaxLines, this);
+}
+
+static constexpr int MAX_INVITE_TEAM = 9999;
+
+static bool IsValidInviteTeam(int Team)
+{
+	return Team > TEAM_FLOCK && Team <= MAX_INVITE_TEAM;
+}
+
+static bool RectContains(const CUIRect &Rect, vec2 Pos)
+{
+	return Pos.x >= Rect.x && Pos.x <= Rect.x + Rect.w &&
+	       Pos.y >= Rect.y && Pos.y <= Rect.y + Rect.h;
+}
+
+static bool ShouldSkipClickTranslate(const char *pText)
+{
+	if(!pText || pText[0] == '\0')
+		return true;
+	if(str_find(pText, "[AC-CHESS]"))
+		return true;
+	if(str_startswith_nocase(pText, "http://") || str_startswith_nocase(pText, "https://"))
+		return true;
+	for(const unsigned char *p = (const unsigned char *)pText; *p; ++p)
+	{
+		if((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || *p >= 0x80)
+			return false;
+	}
+	return true;
+}
+
+void CChat::EnsureInviteButtonCache(float FontSize)
+{
+	const float BtnFontSize = FontSize;
+	const int ScreenH = Graphics()->ScreenHeight();
+	if(m_AcceptTextContainer.Valid() && m_IgnoreTextContainer.Valid() &&
+		std::abs(m_InviteBtnCachedFontSize - BtnFontSize) < 0.001f &&
+		m_InviteBtnCachedScreenH == ScreenH)
+		return;
+
+	const unsigned PrevFlags = TextRender()->GetRenderFlags();
+	const ColorRGBA PrevColor = TextRender()->GetTextColor();
+	const ColorRGBA PrevOutline = TextRender()->GetTextOutlineColor();
+
+	TextRender()->SetRenderFlags(0);
+	TextRender()->TextColor(TextRender()->DefaultTextColor());
+	TextRender()->TextOutlineColor(TextRender()->DefaultTextOutlineColor());
+
+	TextRender()->DeleteTextContainer(m_AcceptTextContainer);
+	TextRender()->DeleteTextContainer(m_IgnoreTextContainer);
+
+	char aAcceptLabel[64];
+	str_format(aAcceptLabel, sizeof(aAcceptLabel), "[%s]", TCLocalize("Aceptar"));
+	CTextCursor AcceptCursor;
+	AcceptCursor.SetPosition(vec2(0.0f, 0.0f));
+	AcceptCursor.m_FontSize = BtnFontSize;
+	TextRender()->CreateTextContainer(m_AcceptTextContainer, &AcceptCursor, aAcceptLabel);
+	m_AcceptTextW = AcceptCursor.m_LongestLineWidth;
+	m_AcceptTextH = AcceptCursor.Height();
+	m_AcceptMaxCharH = AcceptCursor.m_MaxCharacterHeight;
+
+	char aIgnoreLabel[64];
+	str_format(aIgnoreLabel, sizeof(aIgnoreLabel), "[%s]", TCLocalize("Ignorar"));
+	CTextCursor IgnoreCursor;
+	IgnoreCursor.SetPosition(vec2(0.0f, 0.0f));
+	IgnoreCursor.m_FontSize = BtnFontSize;
+	TextRender()->CreateTextContainer(m_IgnoreTextContainer, &IgnoreCursor, aIgnoreLabel);
+	m_IgnoreTextW = IgnoreCursor.m_LongestLineWidth;
+	m_IgnoreTextH = IgnoreCursor.Height();
+	m_IgnoreMaxCharH = IgnoreCursor.m_MaxCharacterHeight;
+
+	m_InviteBtnCachedFontSize = BtnFontSize;
+	m_InviteBtnCachedScreenH = ScreenH;
+
+	TextRender()->SetRenderFlags(PrevFlags);
+	TextRender()->TextColor(PrevColor);
+	TextRender()->TextOutlineColor(PrevOutline);
+}
+
+float CChat::InviteAcceptButtonWidth(float FontSize) const
+{
+	const float BtnPadX = FontSize * 0.25f;
+	return m_AcceptTextW + BtnPadX * 2.0f;
+}
+
+float CChat::InviteIgnoreButtonWidth(float FontSize) const
+{
+	const float BtnPadX = FontSize * 0.25f;
+	return m_IgnoreTextW + BtnPadX * 2.0f;
+}
+
+float CChat::InviteButtonHeight(float FontSize) const
+{
+	return std::max({m_AcceptTextH, m_IgnoreTextH, FontSize});
+}
+
+int CChat::FindVisibleChatHit(vec2 MousePos) const
+{
+	if(m_NumVisibleHits <= 0)
+		return -1;
+	int Lo = 0;
+	int Hi = m_NumVisibleHits;
+	while(Lo < Hi)
+	{
+		const int Mid = Lo + (Hi - Lo) / 2;
+		if(m_aVisibleHits[Mid].m_LineRect.y > MousePos.y)
+			Lo = Mid + 1;
+		else
+			Hi = Mid;
+	}
+	if(Lo >= m_NumVisibleHits)
+		return -1;
+	const CUIRect &Rect = m_aVisibleHits[Lo].m_LineRect;
+	if(MousePos.y <= Rect.y + Rect.h)
+		return Lo;
+	return -1;
+}
+
+void CChat::JoinInviteTeam(CLine &Line)
+{
+	if(Client()->State() != IClient::STATE_ONLINE)
+	{
+		Echo(TCLocalize("[AClient] Debes estar conectado a un servidor."));
+		return;
+	}
+	if(Line.m_InviteIgnored || !IsValidInviteTeam(Line.m_InviteTeam))
+		return;
+
+	const int LocalId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
+	const int LocalTeam = (LocalId >= 0 && LocalId < MAX_CLIENTS) ? GameClient()->m_Teams.Team(LocalId) : TEAM_FLOCK;
+	if(LocalTeam != Line.m_InviteTeam)
+	{
+		char aBuf[32];
+		str_format(aBuf, sizeof(aBuf), "/team %d", Line.m_InviteTeam);
+		SendChatRaw(0, aBuf);
+	}
+
+	DisableMode();
+	GameClient()->OnRelease();
+}
+
+void CChat::IgnoreInviteLine(CLine &Line)
+{
+	if(Line.m_InviteIgnored || !IsValidInviteTeam(Line.m_InviteTeam))
+		return;
+	if(m_LastInviteTeam == Line.m_InviteTeam)
+	{
+		m_LastInviteTeam = 0;
+		m_aLastInviteSender[0] = '\0';
+	}
+	Line.m_InviteIgnored = true;
+	RebuildLine(Line);
+	if(m_Input.GetString()[0] == '\0')
+	{
+		DisableMode();
+		GameClient()->OnRelease();
+	}
+}
+
+void CChat::HandleClickTranslateLine(CLine &Line)
+{
+	if(!g_Config.m_AcChatClickTranslate || Line.m_ClientId < 0 || Line.m_InviteTeam > 0 || Line.m_aText[0] == '\0')
+		return;
+
+	if(Line.m_pTranslateResponse != nullptr)
+	{
+		if(Line.m_pTranslateResponse->m_Pending)
+			return;
+		if(!Line.m_pTranslateResponse->m_Error && str_comp_nocase(Line.m_pTranslateResponse->m_aTarget, g_Config.m_TcTranslateTarget) == 0)
+		{
+			if(Line.m_pTranslateResponse->m_Text[0] != '\0')
+			{
+				Line.m_TranslateHidden = !Line.m_TranslateHidden;
+				RebuildLine(Line);
+			}
+			return;
+		}
+	}
+
+	if(ShouldSkipClickTranslate(Line.m_aText))
+		return;
+
+	Line.m_TranslateHidden = false;
+	GameClient()->m_Translate.Translate(Line, true);
 }
 
 vec2 CChat::ChatMousePos() const
@@ -415,7 +648,7 @@ static float TranslateSettingsPopupHeight(bool NeedsEndpointConfig)
 	constexpr float Gap = 3.0f;
 	constexpr float BottomPadding = 12.0f;
 	constexpr float RowsWithGap = RowHeight + Gap;
-	float Height = RowsWithGap * 4 + Gap + RowHeight;
+	float Height = RowsWithGap * 5 + Gap + RowHeight;
 	if(NeedsEndpointConfig)
 		Height += RowHeight + Gap + RowHeight;
 	return Height + BottomPadding;
@@ -483,6 +716,11 @@ CUi::EPopupMenuFunctionResult CChat::PopupTranslateSettings(void *pContext, CUIR
 	const int NewIncomingTargetIndex = pChat->Ui()->DoDropDown(&Row, IncomingTargetIndex, s_vTargetNames.data(), s_vTargetNames.size(), s_IncomingTargetState);
 	if(NewIncomingTargetIndex != IncomingTargetIndex)
 		str_copy(g_Config.m_TcTranslateTarget, Backend.m_vLanguages[NewIncomingTargetIndex].m_pCode, sizeof(g_Config.m_TcTranslateTarget));
+	View.HSplitTop(Gap, nullptr, &View);
+
+	View.HSplitTop(RowHeight, &Row, &View);
+	if(pChat->GameClient()->m_Menus.DoButton_CheckBox(&pChat->m_TranslateSettingsClickButton, TCLocalize("Click message to translate"), g_Config.m_AcChatClickTranslate, &Row))
+		g_Config.m_AcChatClickTranslate ^= 1;
 	View.HSplitTop(Gap, nullptr, &View);
 
 	View.HSplitTop(RowHeight, &Row, &View);
@@ -575,13 +813,17 @@ bool CChat::OnInput(const IInput::CEvent &Event)
 	if(Event.m_Key == KEY_MOUSE_1 && m_TranslateButtonRectValid)
 	{
 		const vec2 MousePos = ChatMousePos();
-		const bool InsideButton = MousePos.x >= m_TranslateButtonRect.x && MousePos.x <= m_TranslateButtonRect.x + m_TranslateButtonRect.w &&
-			MousePos.y >= m_TranslateButtonRect.y && MousePos.y <= m_TranslateButtonRect.y + m_TranslateButtonRect.h;
+		const bool InsideButton = RectContains(m_TranslateButtonRect, MousePos);
 		if(Event.m_Flags & IInput::FLAG_PRESS)
 		{
 			m_TranslateButtonPressed = InsideButton;
 			if(InsideButton)
+			{
+				m_PressedAcceptLineIdx = -1;
+				m_PressedIgnoreLineIdx = -1;
+				m_PressedTranslateLineIdx = -1;
 				return true;
+			}
 		}
 		else if(Event.m_Flags & IInput::FLAG_RELEASE)
 		{
@@ -589,6 +831,9 @@ bool CChat::OnInput(const IInput::CEvent &Event)
 			m_TranslateButtonPressed = false;
 			if(Activate)
 			{
+				m_PressedAcceptLineIdx = -1;
+				m_PressedIgnoreLineIdx = -1;
+				m_PressedTranslateLineIdx = -1;
 				if(Input()->ShiftIsPressed())
 					g_Config.m_TcTranslateOutgoing ^= 1;
 				else if(Ui()->IsPopupOpen(&m_TranslateSettingsPopupId))
@@ -600,10 +845,96 @@ bool CChat::OnInput(const IInput::CEvent &Event)
 		}
 	}
 
+	if(Event.m_Key == KEY_MOUSE_1 && !Ui()->IsPopupOpen(&m_TranslateSettingsPopupId) && !GameClient()->m_Menus.IsActive())
+	{
+		const vec2 MousePos = ChatMousePos();
+		const int HitIdx = FindVisibleChatHit(MousePos);
+		if(Event.m_Flags & IInput::FLAG_PRESS)
+		{
+			m_PressedAcceptLineIdx = -1;
+			m_PressedIgnoreLineIdx = -1;
+			m_PressedTranslateLineIdx = -1;
+			if(HitIdx >= 0)
+			{
+				const SVisibleChatHit &Hit = m_aVisibleHits[HitIdx];
+				if(Hit.m_HasInviteBtns && RectContains(Hit.m_AcceptRect, MousePos))
+				{
+					m_PressedAcceptLineIdx = Hit.m_LineIdx;
+					return true;
+				}
+				if(Hit.m_HasInviteBtns && RectContains(Hit.m_IgnoreRect, MousePos))
+				{
+					m_PressedIgnoreLineIdx = Hit.m_LineIdx;
+					return true;
+				}
+				if(g_Config.m_AcChatClickTranslate && Hit.m_CanTranslate && RectContains(Hit.m_LineRect, MousePos))
+				{
+					m_PressedTranslateLineIdx = Hit.m_LineIdx;
+					return true;
+				}
+			}
+		}
+		else if(Event.m_Flags & IInput::FLAG_RELEASE)
+		{
+			const int PressedAccept = m_PressedAcceptLineIdx;
+			const int PressedIgnore = m_PressedIgnoreLineIdx;
+			const int PressedTranslate = m_PressedTranslateLineIdx;
+			m_PressedAcceptLineIdx = -1;
+			m_PressedIgnoreLineIdx = -1;
+			m_PressedTranslateLineIdx = -1;
+
+			if(PressedAccept >= 0)
+			{
+				if(HitIdx >= 0)
+				{
+					const SVisibleChatHit &Hit = m_aVisibleHits[HitIdx];
+					if(Hit.m_LineIdx == PressedAccept && Hit.m_HasInviteBtns && RectContains(Hit.m_AcceptRect, MousePos))
+					{
+						CLine &Line = m_aLines[Hit.m_LineIdx];
+						if(Line.m_Initialized && !Line.m_InviteIgnored && Line.m_InviteTeam == Hit.m_InviteTeam)
+							JoinInviteTeam(Line);
+					}
+				}
+				return true;
+			}
+			if(PressedIgnore >= 0)
+			{
+				if(HitIdx >= 0)
+				{
+					const SVisibleChatHit &Hit = m_aVisibleHits[HitIdx];
+					if(Hit.m_LineIdx == PressedIgnore && Hit.m_HasInviteBtns && RectContains(Hit.m_IgnoreRect, MousePos))
+					{
+						CLine &Line = m_aLines[Hit.m_LineIdx];
+						if(Line.m_Initialized && !Line.m_InviteIgnored && Line.m_InviteTeam == Hit.m_InviteTeam)
+							IgnoreInviteLine(Line);
+					}
+				}
+				return true;
+			}
+			if(PressedTranslate >= 0)
+			{
+				if(HitIdx >= 0 && g_Config.m_AcChatClickTranslate)
+				{
+					const SVisibleChatHit &Hit = m_aVisibleHits[HitIdx];
+					if(Hit.m_LineIdx == PressedTranslate && Hit.m_CanTranslate && RectContains(Hit.m_LineRect, MousePos))
+					{
+						CLine &Line = m_aLines[Hit.m_LineIdx];
+						if(Line.m_Initialized && Line.m_ClientId >= 0 && Line.m_InviteTeam == 0 && Line.m_aText[0] != '\0')
+							HandleClickTranslateLine(Line);
+					}
+				}
+				return true;
+			}
+		}
+	}
+
 	if(Event.m_Key == KEY_MOUSE_WHEEL_UP || Event.m_Key == KEY_MOUSE_WHEEL_DOWN)
 	{
 		if(Event.m_Flags & IInput::FLAG_PRESS)
 		{
+			m_PressedAcceptLineIdx = -1;
+			m_PressedIgnoreLineIdx = -1;
+			m_PressedTranslateLineIdx = -1;
 			const int Step = Input()->ShiftIsPressed() ? 1 : 3;
 			m_ChatHistoryScroll += (Event.m_Key == KEY_MOUSE_WHEEL_UP) ? Step : -Step;
 			ClampChatHistoryScroll();
@@ -612,12 +943,18 @@ bool CChat::OnInput(const IInput::CEvent &Event)
 	}
 	if(Event.m_Flags & IInput::FLAG_PRESS && (Event.m_Key == KEY_PAGEUP || Event.m_Key == KEY_PAGEDOWN))
 	{
+		m_PressedAcceptLineIdx = -1;
+		m_PressedIgnoreLineIdx = -1;
+		m_PressedTranslateLineIdx = -1;
 		m_ChatHistoryScroll += (Event.m_Key == KEY_PAGEUP) ? 8 : -8;
 		ClampChatHistoryScroll();
 		return true;
 	}
 	if(Event.m_Flags & IInput::FLAG_PRESS && Input()->ModifierIsPressed() && (Event.m_Key == KEY_HOME || Event.m_Key == KEY_END))
 	{
+		m_PressedAcceptLineIdx = -1;
+		m_PressedIgnoreLineIdx = -1;
+		m_PressedTranslateLineIdx = -1;
 		m_ChatHistoryScroll = (Event.m_Key == KEY_HOME) ? std::max(0, CountInitializedLines() - 1) : 0;
 		return true;
 	}
@@ -689,6 +1026,13 @@ bool CChat::OnInput(const IInput::CEvent &Event)
 		{
 			m_Input.Set("/saludar");
 			m_Input.SetCursorOffset(str_length("/saludar"));
+			m_CompletionUsed = true;
+			return true;
+		}
+		if(str_length(pInputGreet) >= 3 && str_startswith_nocase("/friends", pInputGreet) && str_comp_nocase(pInputGreet, "/friends") != 0)
+		{
+			m_Input.Set("/friends");
+			m_Input.SetCursorOffset(str_length("/friends"));
 			m_CompletionUsed = true;
 			return true;
 		}
@@ -1007,6 +1351,10 @@ void CChat::DisableMode()
 	{
 		Ui()->ClosePopupMenu(&m_TranslateSettingsPopupId, true);
 		m_TranslateButtonPressed = false;
+		m_PressedAcceptLineIdx = -1;
+		m_PressedIgnoreLineIdx = -1;
+		m_PressedTranslateLineIdx = -1;
+		m_NumVisibleHits = 0;
 		m_Mode = MODE_NONE;
 		m_ChatHistoryScroll = 0;
 		m_Input.Deactivate();
@@ -1194,7 +1542,7 @@ void CChat::AddLine(int ClientId, int Team, const char *pLine)
 			}
 		}
 
-		if(InviteTeam > TEAM_FLOCK && InviteTeam < TEAM_SUPER)
+		if(IsValidInviteTeam(InviteTeam))
 		{
 			m_LastInviteTeam = InviteTeam;
 			m_aLastInviteSender[0] = '\0';
@@ -1210,6 +1558,8 @@ void CChat::AddLine(int ClientId, int Team, const char *pLine)
 				{
 					const int NameLen = (int)(pQuoteEnd - (pQuoteStart + 1));
 					str_truncate(m_aLastInviteSender, sizeof(m_aLastInviteSender), pQuoteStart + 1, NameLen);
+					if(m_aLastInviteSender[0] == '/')
+						m_aLastInviteSender[0] = '\0';
 				}
 			}
 			EmitInviteHint = true;
@@ -1331,14 +1681,21 @@ void CChat::AddLine(int ClientId, int Team, const char *pLine)
 	CLine &PreviousLine = m_aLines[m_CurrentLine];
 
 	auto &&FEmitInviteHint = [&]() {
-		if(!EmitInviteHint)
+		if(!EmitInviteHint || !g_Config.m_AcShowChatClient)
 			return;
 		char aHint[160];
 		if(m_aLastInviteSender[0] != '\0')
-			str_format(aHint, sizeof(aHint), TCLocalize("[AClient] Invitacion guardada (Equipo %d de '%s'). Usa '/team last' o tu bind para unirte."), m_LastInviteTeam, m_aLastInviteSender);
+			str_format(aHint, sizeof(aHint), TCLocalize("[AClient] '%s' te invito al Equipo %d"), m_aLastInviteSender, m_LastInviteTeam);
 		else
-			str_format(aHint, sizeof(aHint), TCLocalize("[AClient] Invitacion guardada al Equipo %d. Usa '/team last' o tu bind para unirte."), m_LastInviteTeam);
+			str_format(aHint, sizeof(aHint), TCLocalize("[AClient] Invitacion al Equipo %d"), m_LastInviteTeam);
 		Echo(aHint);
+		CLine &EchoLine = m_aLines[m_CurrentLine];
+		if(EchoLine.m_Initialized && EchoLine.m_ClientId == CLIENT_MSG)
+		{
+			EchoLine.m_InviteTeam = m_LastInviteTeam;
+			EchoLine.m_InviteIgnored = false;
+			RebuildLine(EchoLine);
+		}
 	};
 
 	// Team Number:
@@ -1582,6 +1939,7 @@ void CChat::OnPrepareLines(float y)
 {
 	float x = 5.0f;
 	float FontSize = this->FontSize();
+	EnsureInviteButtonCache(FontSize);
 
 	const bool IsScoreBoardOpen = GameClient()->m_Scoreboard.IsActive() && (Graphics()->ScreenAspect() > 1.7f); // only assume scoreboard when screen ratio is widescreen(something around 16:9)
 	const bool HudEditorActive = GameClient()->m_HudEditor.IsActive();
@@ -1669,7 +2027,7 @@ void CChat::OnPrepareLines(float y)
 		const char *pTranslatedError = nullptr;
 		const char *pTranslatedText = nullptr;
 		const char *pTranslatedLanguage = nullptr;
-		if(Line.m_pTranslateResponse != nullptr && Line.m_pTranslateResponse->m_Text[0])
+		if(!Line.m_TranslateHidden && Line.m_pTranslateResponse != nullptr && Line.m_pTranslateResponse->m_Text[0])
 		{
 			// If hidden and there is translated text
 			if(pText != Line.m_aText)
@@ -1688,6 +2046,23 @@ void CChat::OnPrepareLines(float y)
 			}
 		}
 
+		const bool HasInviteBtn = !Line.m_InviteIgnored && IsValidInviteTeam(Line.m_InviteTeam);
+		const float LeftPad = RealMsgPaddingX * 0.5f;
+		const float RightPad = g_Config.m_ClChatOld ? 1.0f : std::max(RealMsgPaddingX * 0.6f, MessageRounding() * 0.75f);
+		const float InviteBtnGap = FontSize * 0.45f;
+		const float InviteBtnBetweenGap = FontSize * 0.25f;
+		const float AcceptBtnW = HasInviteBtn ? InviteAcceptButtonWidth(FontSize) : 0.0f;
+		const float IgnoreBtnW = HasInviteBtn ? InviteIgnoreButtonWidth(FontSize) : 0.0f;
+		const float InviteTotalBtnsW = HasInviteBtn ? (AcceptBtnW + InviteBtnBetweenGap + IgnoreBtnW) : 0.0f;
+		const float InviteBtnH = HasInviteBtn ? InviteButtonHeight(FontSize) : 0.0f;
+		const float InviteBtnRowH = InviteBtnH + RealMsgPaddingY;
+		const float InviteBtnGapY = std::max(FontSize * 0.15f, RealMsgPaddingY * 0.35f);
+		const float MaxBubbleWidth = IsScoreBoardOpen ? std::max(85.0f, FontSize * 85.0f / 6.0f) : g_Config.m_ClChatWidth * m_HudScale;
+		const float InlineAvailTextW = MaxBubbleWidth - LeftPad - InviteBtnGap - InviteTotalBtnsW - RightPad;
+		const bool InviteBtnBelow = HasInviteBtn && (InlineAvailTextW < FontSize * 8.0f);
+		const float EffectiveLineWidth = !HasInviteBtn ? LineWidth :
+			(InviteBtnBelow ? std::max(FontSize * 6.0f, MaxBubbleWidth - LeftPad - RightPad) : InlineAvailTextW);
+
 		// get the y offset (calculate it if we haven't done that yet)
 		if(Line.m_aYOffset[OffsetType] < 0.0f)
 		{
@@ -1695,7 +2070,7 @@ void CChat::OnPrepareLines(float y)
 			MeasureCursor.SetPosition(vec2(TextBegin, 0.0f));
 			MeasureCursor.m_FontSize = FontSize;
 			MeasureCursor.m_Flags = 0;
-			MeasureCursor.m_LineWidth = LineWidth;
+			MeasureCursor.m_LineWidth = EffectiveLineWidth;
 
 			if(Line.m_ClientId >= 0 && Line.m_aName[0] != '\0')
 			{
@@ -1752,7 +2127,10 @@ void CChat::OnPrepareLines(float y)
 				TextRender()->TextEx(&AppendCursor, pText);
 			}
 
-			Line.m_aYOffset[OffsetType] = AppendCursor.Height() + RealMsgPaddingY;
+			float LineHeight = AppendCursor.Height() + RealMsgPaddingY;
+			if(HasInviteBtn && InviteBtnBelow)
+				LineHeight = RealMsgPaddingY * 0.5f + AppendCursor.Height() + InviteBtnGapY + InviteBtnRowH;
+			Line.m_aYOffset[OffsetType] = LineHeight;
 		}
 
 		y -= Line.m_aYOffset[OffsetType];
@@ -1771,7 +2149,7 @@ void CChat::OnPrepareLines(float y)
 		CTextCursor LineCursor;
 		LineCursor.SetPosition(vec2(TextBegin, Line.m_TextYOffset));
 		LineCursor.m_FontSize = FontSize;
-		LineCursor.m_LineWidth = LineWidth;
+		LineCursor.m_LineWidth = EffectiveLineWidth;
 
 		// Message is from valid player
 		if(Line.m_ClientId >= 0 && Line.m_aName[0] != '\0')
@@ -1893,17 +2271,43 @@ void CChat::OnPrepareLines(float y)
 			AppendCursor.m_vColorSplits.clear();
 		}
 
-		if(!g_Config.m_ClChatOld && (Line.m_aText[0] != '\0' || Line.m_aName[0] != '\0'))
+		float TextContentWidth = 0.0f;
+		if(Line.m_aText[0] != '\0' || Line.m_aName[0] != '\0')
 		{
-			float FullWidth = RealMsgPaddingX * 1.5f;
 			if(!IsScoreBoardOpen && !g_Config.m_ClChatOld)
+				TextContentWidth = LineCursor.m_LongestLineWidth + AppendCursor.m_LongestLineWidth;
+			else
+				TextContentWidth = std::max(LineCursor.m_LongestLineWidth, AppendCursor.m_LongestLineWidth);
+		}
+		float FullWidth = RealMsgPaddingX * 1.5f + TextContentWidth;
+		if(HasInviteBtn)
+		{
+			if(InviteBtnBelow)
 			{
-				FullWidth += LineCursor.m_LongestLineWidth + AppendCursor.m_LongestLineWidth;
+				const float TextHeight = AppendCursor.Height();
+				Line.m_aInviteBtnOffsetX[OffsetType] = LeftPad;
+				Line.m_aInviteBtnOffsetY[OffsetType] = RealMsgPaddingY * 0.5f + TextHeight + InviteBtnGapY;
+				Line.m_aInviteBtnH[OffsetType] = InviteBtnRowH;
+				FullWidth = std::max(LeftPad + TextContentWidth + RightPad, LeftPad + InviteTotalBtnsW + RightPad);
 			}
 			else
 			{
-				FullWidth += std::max(LineCursor.m_LongestLineWidth, AppendCursor.m_LongestLineWidth);
+				Line.m_aInviteBtnOffsetX[OffsetType] = LeftPad + TextContentWidth + InviteBtnGap;
+				Line.m_aInviteBtnOffsetY[OffsetType] = std::max(0.0f, (Line.m_aYOffset[OffsetType] - InviteBtnRowH) * 0.5f);
+				Line.m_aInviteBtnH[OffsetType] = InviteBtnRowH;
+				FullWidth = Line.m_aInviteBtnOffsetX[OffsetType] + InviteTotalBtnsW + RightPad;
 			}
+		}
+		else
+		{
+			Line.m_aInviteBtnOffsetX[OffsetType] = 0.0f;
+			Line.m_aInviteBtnOffsetY[OffsetType] = 0.0f;
+			Line.m_aInviteBtnH[OffsetType] = 0.0f;
+		}
+		Line.m_aBoxWidth[OffsetType] = FullWidth;
+
+		if(!g_Config.m_ClChatOld && (Line.m_aText[0] != '\0' || Line.m_aName[0] != '\0'))
+		{
 			Graphics()->SetColor(1, 1, 1, 1);
 			Line.m_QuadContainerIndex = Graphics()->CreateRectQuadContainer(Begin, y, FullWidth, Line.m_aYOffset[OffsetType], MessageRounding(), IGraphics::CORNER_ALL);
 		}
@@ -1976,6 +2380,7 @@ void CChat::OnRender()
 	const float Width = Height * Graphics()->ScreenAspect();
 	Graphics()->MapScreenToSize(Width, Height);
 	m_TranslateButtonRectValid = false;
+	m_NumVisibleHits = 0;
 
 	const bool HudEditorActive = GameClient()->m_HudEditor.IsActive();
 	if(!HudEditorActive && !HudLayout::IsEnabled(HudLayout::MODULE_CHAT))
@@ -2191,9 +2596,18 @@ void CChat::OnRender()
 	const int StartLine = (m_Mode != MODE_NONE) ? m_ChatHistoryScroll : 0;
 	bool RenderedAny = false;
 
+	const bool ChatInteractActive = (m_Mode != MODE_NONE) && !Ui()->IsPopupOpen(&m_TranslateSettingsPopupId) && !GameClient()->m_Menus.IsActive();
+	const vec2 MousePos = ChatInteractActive ? ChatMousePos() : vec2(-1.0f, -1.0f);
+	const bool MouseOnTranslateBtn = ChatInteractActive && m_TranslateButtonRectValid && RectContains(m_TranslateButtonRect, MousePos);
+	const float CurrentFontSize = FontSize();
+	const float CachedAcceptBtnW = InviteAcceptButtonWidth(CurrentFontSize);
+	const float CachedIgnoreBtnW = InviteIgnoreButtonWidth(CurrentFontSize);
+	const float InviteBtnBetweenGap = CurrentFontSize * 0.25f;
+
 	for(int i = StartLine; i < Limit; i++)
 	{
-		CLine &Line = m_aLines[((m_CurrentLine - i) + MAX_LINES) % MAX_LINES];
+		const int LineIdx = ((m_CurrentLine - i) + MAX_LINES) % MAX_LINES;
+		CLine &Line = m_aLines[LineIdx];
 		if(!Line.m_Initialized)
 			break;
 		if(Now > Line.m_Time + 16 * time_freq() && !m_PrevShowChat)
@@ -2210,6 +2624,39 @@ void CChat::OnRender()
 		Blend *= AlphaMult;
 
 		const float OffsetX = x - 5.0f;
+		const float LineH = Line.m_aYOffset[OffsetType];
+		const float BoxW = Line.m_aBoxWidth[OffsetType];
+		const CUIRect LineRect = {x, y, BoxW, LineH};
+		const bool HasInviteEcho = !Line.m_InviteIgnored && IsValidInviteTeam(Line.m_InviteTeam);
+		const bool HasClickableInvite = HasInviteEcho && Client()->State() == IClient::STATE_ONLINE;
+		const bool CanClickTranslate = g_Config.m_AcChatClickTranslate && Line.m_ClientId >= 0 && !HasInviteEcho && Line.m_aText[0] != '\0' && BoxW > 0.0f;
+		CUIRect AcceptRect = {};
+		CUIRect IgnoreRect = {};
+		if(HasInviteEcho)
+		{
+			AcceptRect = {
+				x + Line.m_aInviteBtnOffsetX[OffsetType],
+				y + Line.m_aInviteBtnOffsetY[OffsetType],
+				CachedAcceptBtnW,
+				Line.m_aInviteBtnH[OffsetType]};
+			IgnoreRect = {
+				AcceptRect.x + AcceptRect.w + InviteBtnBetweenGap,
+				AcceptRect.y,
+				CachedIgnoreBtnW,
+				AcceptRect.h};
+		}
+
+		if(m_Mode != MODE_NONE && m_NumVisibleHits < MAX_VISIBLE_CHAT_HITS)
+		{
+			m_aVisibleHits[m_NumVisibleHits++] = {
+				LineIdx,
+				LineRect,
+				AcceptRect,
+				IgnoreRect,
+				Line.m_InviteTeam,
+				HasClickableInvite,
+				CanClickTranslate};
+		}
 
 		// Draw backgrounds for messages in one batch
 		if(!g_Config.m_ClChatOld)
@@ -2222,6 +2669,15 @@ void CChat::OnRender()
 			}
 		}
 
+		if(ChatInteractActive && !MouseOnTranslateBtn && CanClickTranslate && RectContains(LineRect, MousePos))
+		{
+			const ColorRGBA HoverBg = (m_PressedTranslateLineIdx == LineIdx) ?
+				ColorRGBA(0.30f, 0.65f, 1.0f, 0.24f * Blend) :
+				ColorRGBA(0.45f, 0.78f, 1.0f, 0.14f * Blend);
+			Graphics()->TextureClear();
+			Graphics()->DrawRect(LineRect.x, LineRect.y, LineRect.w, LineRect.h, HoverBg, IGraphics::CORNER_ALL, g_Config.m_ClChatOld ? 2.0f : MessageRounding());
+		}
+
 		if(Line.m_TextContainerIndex.Valid())
 		{
 			if(!g_Config.m_ClChatOld && Line.m_pManagedTeeRenderInfo != nullptr)
@@ -2230,7 +2686,7 @@ void CChat::OnRender()
 				const int TeeSize = MessageTeeSize();
 				TeeRenderInfo.m_Size = TeeSize;
 
-				float RowHeight = FontSize() + RealMsgPaddingY;
+				float RowHeight = CurrentFontSize + RealMsgPaddingY;
 				float OffsetTeeY = TeeSize / 2.0f;
 				float FullHeightMinusTee = RowHeight - TeeSize;
 
@@ -2244,6 +2700,48 @@ void CChat::OnRender()
 			const ColorRGBA TextColor = TextRender()->DefaultTextColor().WithMultipliedAlpha(Blend);
 			const ColorRGBA TextOutlineColor = TextRender()->DefaultTextOutlineColor().WithMultipliedAlpha(Blend);
 			TextRender()->RenderTextContainer(Line.m_TextContainerIndex, TextColor, TextOutlineColor, OffsetX, (y + RealMsgPaddingY / 2.0f) - Line.m_TextYOffset);
+		}
+
+		if(HasInviteEcho)
+		{
+			const float HoverRounding = g_Config.m_ClChatOld ? 2.0f : MessageRounding();
+			const ColorRGBA ChatOutlineColor = TextRender()->DefaultTextOutlineColor().WithMultipliedAlpha(Blend);
+
+			const bool AcceptHovered = ChatInteractActive && !MouseOnTranslateBtn && HasClickableInvite && RectContains(AcceptRect, MousePos);
+			const bool AcceptPressed = AcceptHovered && m_PressedAcceptLineIdx == LineIdx;
+			if(AcceptHovered || AcceptPressed)
+			{
+				const ColorRGBA AcceptBg = AcceptPressed ? ColorRGBA(0.14f, 0.58f, 0.24f, 0.38f * Blend) : ColorRGBA(0.18f, 0.72f, 0.30f, 0.26f * Blend);
+				Graphics()->TextureClear();
+				Graphics()->DrawRect(AcceptRect.x, AcceptRect.y, AcceptRect.w, AcceptRect.h, AcceptBg, IGraphics::CORNER_ALL, HoverRounding);
+			}
+
+			if(m_AcceptTextContainer.Valid())
+			{
+				const ColorRGBA AcceptTextColor = AcceptPressed ? ColorRGBA(0.24f, 0.80f, 0.36f, Blend) :
+					(AcceptHovered ? ColorRGBA(0.58f, 1.0f, 0.68f, Blend) : ColorRGBA(0.32f, 0.94f, 0.45f, Blend));
+				const float LabelX = AcceptRect.x + (AcceptRect.w - m_AcceptTextW) * 0.5f;
+				const float LabelY = AcceptRect.y + RealMsgPaddingY * 0.5f;
+				TextRender()->RenderTextContainer(m_AcceptTextContainer, AcceptTextColor, ChatOutlineColor, LabelX, LabelY);
+			}
+
+			const bool IgnoreHovered = ChatInteractActive && !MouseOnTranslateBtn && HasClickableInvite && RectContains(IgnoreRect, MousePos);
+			const bool IgnorePressed = IgnoreHovered && m_PressedIgnoreLineIdx == LineIdx;
+			if(IgnoreHovered || IgnorePressed)
+			{
+				const ColorRGBA IgnoreBg = IgnorePressed ? ColorRGBA(0.68f, 0.18f, 0.20f, 0.38f * Blend) : ColorRGBA(0.85f, 0.26f, 0.28f, 0.26f * Blend);
+				Graphics()->TextureClear();
+				Graphics()->DrawRect(IgnoreRect.x, IgnoreRect.y, IgnoreRect.w, IgnoreRect.h, IgnoreBg, IGraphics::CORNER_ALL, HoverRounding);
+			}
+
+			if(m_IgnoreTextContainer.Valid())
+			{
+				const ColorRGBA IgnoreTextColor = IgnorePressed ? ColorRGBA(0.82f, 0.28f, 0.28f, Blend) :
+					(IgnoreHovered ? ColorRGBA(1.0f, 0.62f, 0.62f, Blend) : ColorRGBA(0.98f, 0.40f, 0.40f, Blend));
+				const float LabelX = IgnoreRect.x + (IgnoreRect.w - m_IgnoreTextW) * 0.5f;
+				const float LabelY = IgnoreRect.y + RealMsgPaddingY * 0.5f;
+				TextRender()->RenderTextContainer(m_IgnoreTextContainer, IgnoreTextColor, ChatOutlineColor, LabelX, LabelY);
+			}
 		}
 	}
 
@@ -2321,9 +2819,19 @@ void CChat::SendChat(int Team, const char *pLine)
 		return;
 	if(TryHandleJoinInviteCommand(pLine))
 		return;
+	if(TryHandleGreetFriendsCommand(Team, pLine))
+		return;
 	if(TryHandleGreetCommand(pLine))
 		return;
 	if(TryHandleNotificationsCommand(pLine))
+		return;
+
+	SendChatRaw(Team, pLine);
+}
+
+void CChat::SendChatRaw(int Team, const char *pLine)
+{
+	if(!pLine || *str_utf8_skip_whitespaces(pLine) == '\0')
 		return;
 
 	m_LastChatSend = time();
@@ -2508,7 +3016,7 @@ void CChat::JoinLastInvite()
 		return;
 	}
 
-	if(m_LastInviteTeam <= TEAM_FLOCK || m_LastInviteTeam >= TEAM_SUPER)
+	if(!IsValidInviteTeam(m_LastInviteTeam))
 	{
 		Echo(TCLocalize("[AClient] No tienes invitaciones recientes a ningun equipo."));
 		return;
@@ -2671,6 +3179,343 @@ void CChat::ConGreetLast(IConsole::IResult *pResult, void *pUserData)
 	CChat *pSelf = (CChat *)pUserData;
 	const char *pMsg = pResult->NumArguments() > 0 ? pResult->GetString(0) : nullptr;
 	pSelf->GreetLast(pMsg);
+}
+
+namespace
+{
+	bool IsGroupTokenEnd(char Ch)
+	{
+		return Ch == '\0' || Ch == ' ' || Ch == '\t' || Ch == '!' || Ch == '?' || Ch == '.' || Ch == ',' || Ch == ':' || Ch == ';' || Ch == ')';
+	}
+
+	// Finds inline or leading "/friends" or "/team<1..63>" token (never matches "/team 1" with space or URLs)
+	struct SGroupMentionMatch
+	{
+		const char *m_pStart = nullptr;
+		const char *m_pEnd = nullptr;
+		bool m_IsFriends = false;
+		int m_TargetTeam = -1;
+	};
+
+	bool FindGroupMentionToken(const char *pText, SGroupMentionMatch &Out)
+	{
+		if(!pText)
+			return false;
+		for(const char *p = pText; *p != '\0'; ++p)
+		{
+			if(*p != '/')
+				continue;
+			if(p > pText && *(p - 1) != ' ' && *(p - 1) != '\t')
+				continue;
+
+			if(str_startswith_nocase(p, "/friends") && IsGroupTokenEnd(p[8]))
+			{
+				Out.m_pStart = p;
+				Out.m_pEnd = p + 8;
+				Out.m_IsFriends = true;
+				Out.m_TargetTeam = -1;
+				return true;
+			}
+
+			if(str_startswith_nocase(p, "/saludot") && p[8] >= '0' && p[8] <= '9')
+			{
+				const char *pDigits = p + 8;
+				int TeamNum = 0;
+				int DigitCount = 0;
+				while(*pDigits >= '0' && *pDigits <= '9' && DigitCount < 3)
+				{
+					TeamNum = TeamNum * 10 + (*pDigits - '0');
+					++pDigits;
+					++DigitCount;
+				}
+				if(TeamNum >= 1 && TeamNum < TEAM_SUPER && IsGroupTokenEnd(*pDigits))
+				{
+					Out.m_pStart = p;
+					Out.m_pEnd = pDigits;
+					Out.m_IsFriends = false;
+					Out.m_TargetTeam = TeamNum;
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+}
+
+bool CChat::TryHandleGreetFriendsCommand(int Team, const char *pLine)
+{
+	if(!pLine)
+		return false;
+
+	const char *pTrimmed = str_utf8_skip_whitespaces(pLine);
+	SGroupMentionMatch Match;
+	if(!FindGroupMentionToken(pTrimmed, Match))
+		return false;
+
+	// Case 1: Token is at the very beginning ("/friends", "/friends hola", "/team1", "/team1 hola")
+	if(Match.m_pStart == pTrimmed)
+	{
+		const char *pRest = str_utf8_skip_whitespaces(Match.m_pEnd);
+		const char *pCustomMsg = (*pRest != '\0') ? pRest : nullptr;
+		if(Match.m_IsFriends)
+			GreetFriends(pCustomMsg, Team);
+		else
+			GreetTeam(Match.m_TargetTeam, pCustomMsg, Team);
+		return true;
+	}
+
+	// Case 2: Token is inline after text (e.g. "hola /team1", "saludo /team1", "wenas /friends!", "/saludo /team1")
+	char aBefore[MAX_CHAT_LENGTH];
+	const int BeforeLen = (int)(Match.m_pStart - pTrimmed);
+	str_truncate(aBefore, sizeof(aBefore), pTrimmed, BeforeLen);
+
+	// Check if prefix is "/greet", "/saludar" or "/saludo" with nothing after token
+	char aBeforeTrimmed[MAX_CHAT_LENGTH];
+	str_copy(aBeforeTrimmed, aBefore);
+	int TrimEnd = str_length(aBeforeTrimmed);
+	while(TrimEnd > 0 && (aBeforeTrimmed[TrimEnd - 1] == ' ' || aBeforeTrimmed[TrimEnd - 1] == '\t'))
+		aBeforeTrimmed[--TrimEnd] = '\0';
+
+	const char *pAfter = Match.m_pEnd;
+	if(*str_utf8_skip_whitespaces(pAfter) == '\0' &&
+		(str_comp_nocase(aBeforeTrimmed, "/greet") == 0 ||
+			str_comp_nocase(aBeforeTrimmed, "/saludar") == 0 ||
+			str_comp_nocase(aBeforeTrimmed, "/saludo") == 0))
+	{
+		if(Match.m_IsFriends)
+			GreetFriends(nullptr, Team);
+		else
+			GreetTeam(Match.m_TargetTeam, nullptr, Team);
+		return true;
+	}
+
+	// Inline replacement: "<aBefore>{name}<pAfter>"
+	char aTemplate[MAX_CHAT_LENGTH];
+	str_format(aTemplate, sizeof(aTemplate), "%s{name}%s", aBefore, pAfter);
+	if(Match.m_IsFriends)
+		GreetFriends(aTemplate, Team);
+	else
+		GreetTeam(Match.m_TargetTeam, aTemplate, Team);
+	return true;
+}
+
+void CChat::GreetFriends(const char *pCustomMessage, int Team)
+{
+	if(Client()->State() != IClient::STATE_ONLINE)
+	{
+		Echo(TCLocalize("[AClient] Debes estar conectado a un servidor."));
+		return;
+	}
+
+	const int Local0 = GameClient()->m_aLocalIds[0];
+	const int Local1 = GameClient()->m_aLocalIds[1];
+	const char *apFriendNames[MAX_CLIENTS];
+	int FriendCount = 0;
+
+	for(int i = 0; i < MAX_CLIENTS; ++i)
+	{
+		if(i == Local0 || i == Local1)
+			continue;
+		const auto &ClientData = GameClient()->m_aClients[i];
+		if(!ClientData.m_Active || !ClientData.m_Friend || ClientData.m_aName[0] == '\0')
+			continue;
+
+		bool Duplicate = false;
+		for(int j = 0; j < FriendCount; ++j)
+		{
+			if(str_comp(apFriendNames[j], ClientData.m_aName) == 0)
+			{
+				Duplicate = true;
+				break;
+			}
+		}
+		if(!Duplicate)
+			apFriendNames[FriendCount++] = ClientData.m_aName;
+	}
+
+	if(FriendCount == 0)
+	{
+		Echo(TCLocalize("[AClient] No hay amigos agregados conectados en este servidor."));
+		return;
+	}
+
+	const char *pGreeting = (pCustomMessage && *str_utf8_skip_whitespaces(pCustomMessage)) ? pCustomMessage : g_Config.m_AcGreetMessage;
+	if(!pGreeting || *str_utf8_skip_whitespaces(pGreeting) == '\0')
+		pGreeting = "wenas";
+
+	char aPrefix[128];
+	char aSuffix[128];
+	const char *pNameHolder = str_find(pGreeting, "{name}");
+	if(pNameHolder)
+	{
+		const int PrefixLen = (int)(pNameHolder - pGreeting);
+		str_truncate(aPrefix, sizeof(aPrefix), pGreeting, PrefixLen);
+		str_copy(aSuffix, pNameHolder + 6);
+	}
+	else
+	{
+		str_format(aPrefix, sizeof(aPrefix), "%s ", pGreeting);
+		aSuffix[0] = '\0';
+	}
+
+	const int PrefixLen = str_length(aPrefix);
+	const int SuffixLen = str_length(aSuffix);
+	constexpr int MAX_GREET_LINE_BYTES = MAX_CHAT_LENGTH - 1;
+	const int OutTeam = (Team == 1) ? 1 : 0;
+
+	char aNamesChunk[MAX_CHAT_LENGTH] = {};
+	int ChunkLen = 0;
+	const int MaxNamesBudget = std::max(32, MAX_GREET_LINE_BYTES - PrefixLen - SuffixLen);
+	int GreetedCount = 0;
+
+	for(int i = 0; i < FriendCount; ++i)
+	{
+		const char *pName = apFriendNames[i];
+		const int NameLen = str_length(pName);
+		const int SepLen = (ChunkLen > 0) ? 2 : 0; // ", "
+		if(ChunkLen > 0 && (ChunkLen + SepLen + NameLen) > MaxNamesBudget)
+			break;
+
+		if(SepLen > 0)
+		{
+			str_append(aNamesChunk, ", ");
+			ChunkLen += 2;
+		}
+		str_append(aNamesChunk, pName);
+		ChunkLen += NameLen;
+		++GreetedCount;
+	}
+
+	char aOutMessage[MAX_CHAT_LENGTH];
+	str_format(aOutMessage, sizeof(aOutMessage), "%s%s%s", aPrefix, aNamesChunk, aSuffix);
+	SendChatRaw(OutTeam, aOutMessage);
+
+	char aEcho[160];
+	str_format(aEcho, sizeof(aEcho), TCLocalize("[AClient] Saludaste a %d amigo(s) en el servidor."), GreetedCount);
+	Echo(aEcho);
+}
+
+void CChat::GreetTeam(int TargetTeam, const char *pCustomMessage, int ChatTeam)
+{
+	if(Client()->State() != IClient::STATE_ONLINE)
+	{
+		Echo(TCLocalize("[AClient] Debes estar conectado a un servidor."));
+		return;
+	}
+
+	if(TargetTeam < 1 || TargetTeam >= TEAM_SUPER)
+	{
+		char aErr[96];
+		str_format(aErr, sizeof(aErr), TCLocalize("[AClient] Numero de equipo invalido (usa 1 a %d)."), TEAM_SUPER - 1);
+		Echo(aErr);
+		return;
+	}
+
+	const int Local0 = GameClient()->m_aLocalIds[0];
+	const int Local1 = GameClient()->m_aLocalIds[1];
+	const char *apTeamNames[MAX_CLIENTS];
+	int MemberCount = 0;
+
+	for(int i = 0; i < MAX_CLIENTS; ++i)
+	{
+		if(i == Local0 || i == Local1)
+			continue;
+		const auto &ClientData = GameClient()->m_aClients[i];
+		if(!ClientData.m_Active || ClientData.m_aName[0] == '\0')
+			continue;
+		if(GameClient()->m_Teams.Team(i) != TargetTeam)
+			continue;
+
+		bool Duplicate = false;
+		for(int j = 0; j < MemberCount; ++j)
+		{
+			if(str_comp(apTeamNames[j], ClientData.m_aName) == 0)
+			{
+				Duplicate = true;
+				break;
+			}
+		}
+		if(!Duplicate)
+			apTeamNames[MemberCount++] = ClientData.m_aName;
+	}
+
+	if(MemberCount == 0)
+	{
+		char aEcho[160];
+		str_format(aEcho, sizeof(aEcho), TCLocalize("[AClient] No hay otros jugadores conectados en el equipo %d."), TargetTeam);
+		Echo(aEcho);
+		return;
+	}
+
+	const char *pGreeting = (pCustomMessage && *str_utf8_skip_whitespaces(pCustomMessage)) ? pCustomMessage : g_Config.m_AcGreetMessage;
+	if(!pGreeting || *str_utf8_skip_whitespaces(pGreeting) == '\0')
+		pGreeting = "wenas";
+
+	char aPrefix[128];
+	char aSuffix[128];
+	const char *pNameHolder = str_find(pGreeting, "{name}");
+	if(pNameHolder)
+	{
+		const int PrefixLen = (int)(pNameHolder - pGreeting);
+		str_truncate(aPrefix, sizeof(aPrefix), pGreeting, PrefixLen);
+		str_copy(aSuffix, pNameHolder + 6);
+	}
+	else
+	{
+		str_format(aPrefix, sizeof(aPrefix), "%s ", pGreeting);
+		aSuffix[0] = '\0';
+	}
+
+	const int PrefixLen = str_length(aPrefix);
+	const int SuffixLen = str_length(aSuffix);
+	constexpr int MAX_GREET_LINE_BYTES = MAX_CHAT_LENGTH - 1;
+	const int OutTeam = (ChatTeam == 1) ? 1 : 0;
+
+	char aNamesChunk[MAX_CHAT_LENGTH] = {};
+	int ChunkLen = 0;
+	const int MaxNamesBudget = std::max(32, MAX_GREET_LINE_BYTES - PrefixLen - SuffixLen);
+	int GreetedCount = 0;
+
+	for(int i = 0; i < MemberCount; ++i)
+	{
+		const char *pName = apTeamNames[i];
+		const int NameLen = str_length(pName);
+		const int SepLen = (ChunkLen > 0) ? 2 : 0; // ", "
+		if(ChunkLen > 0 && (ChunkLen + SepLen + NameLen) > MaxNamesBudget)
+			break;
+
+		if(SepLen > 0)
+		{
+			str_append(aNamesChunk, ", ");
+			ChunkLen += 2;
+		}
+		str_append(aNamesChunk, pName);
+		ChunkLen += NameLen;
+		++GreetedCount;
+	}
+
+	char aOutMessage[MAX_CHAT_LENGTH];
+	str_format(aOutMessage, sizeof(aOutMessage), "%s%s%s", aPrefix, aNamesChunk, aSuffix);
+	SendChatRaw(OutTeam, aOutMessage);
+
+	char aEcho[160];
+	str_format(aEcho, sizeof(aEcho), TCLocalize("[AClient] Saludaste a %d integrante(s) del equipo %d."), GreetedCount, TargetTeam);
+	Echo(aEcho);
+}
+
+void CChat::ConGreetFriends(IConsole::IResult *pResult, void *pUserData)
+{
+	CChat *pSelf = (CChat *)pUserData;
+	const char *pMsg = pResult->NumArguments() > 0 ? pResult->GetString(0) : nullptr;
+	pSelf->GreetFriends(pMsg, 0);
+}
+
+void CChat::ConGreetTeam(IConsole::IResult *pResult, void *pUserData)
+{
+	CChat *pSelf = (CChat *)pUserData;
+	const int TargetTeam = pResult->GetInteger(0);
+	const char *pMsg = pResult->NumArguments() > 1 ? pResult->GetString(1) : nullptr;
+	pSelf->GreetTeam(TargetTeam, pMsg, 0);
 }
 
 bool CChat::TryHandleNotificationsCommand(const char *pLine)

@@ -2054,6 +2054,8 @@ void CFastPractice::SeedPredictionHistory()
 			GameClient()->m_aClients[ClientId].m_aPredHookState[Tick % 200] = pChar->Core()->m_HookState;
 			GameClient()->m_aClients[ClientId].m_aPredHookedPlayer[Tick % 200] = pChar->Core()->HookedPlayer();
 			GameClient()->m_aClients[ClientId].m_aPredTick[Tick % 200] = Tick;
+			if(i == 0)
+				GameClient()->m_aClients[ClientId].m_MaxPredTick = Tick;
 		}
 	}
 }
@@ -2144,6 +2146,7 @@ void CFastPractice::StorePredictionState(int Tick, int FinalTickRegular, int Fin
 		GameClient()->m_aClients[ClientId].m_aPredHookState[Tick % 200] = pChar->Core()->m_HookState;
 		GameClient()->m_aClients[ClientId].m_aPredHookedPlayer[Tick % 200] = pChar->Core()->HookedPlayer();
 		GameClient()->m_aClients[ClientId].m_aPredTick[Tick % 200] = Tick;
+		GameClient()->m_aClients[ClientId].m_MaxPredTick = Tick;
 
 		if(Tick > FinalTickRegular && Tick <= FinalTickMove)
 		{
@@ -2377,7 +2380,7 @@ void CFastPractice::TickPracticeWorld()
 
 	const int FinalTickSelf = FinalTickRegular + FastInputTicks;
 	const int FinalTickMove = FinalTickRegular + FastInputMoveTicks;
-	const int LookaheadTicksSelf = ((g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2) && FastInputTicks > 0) ? 1 : 0;
+	const int LookaheadTicksSelf = ((g_Config.m_AcInputs == AC_INPUTS_AX30 || g_Config.m_AcInputs == AC_INPUTS_AXV2 || g_Config.m_AcInputs == AC_INPUTS_AXV3) && FastInputTicks > 0) ? 1 : 0;
 	const int FinalTickMax = FinalTickSelf + LookaheadTicksSelf;
 	const bool FastInputOverrun = FinalTickMax > FinalTickRegular;
 

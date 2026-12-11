@@ -277,6 +277,7 @@ public:
 
 	virtual int GetPredictionTime() = 0;
 	virtual int GetPredictionTick() = 0;
+	virtual float GetPacketLoss() const { return 0.0f; }
 
 	// snapshot interface
 
