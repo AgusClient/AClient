@@ -2054,6 +2054,8 @@ void CFastPractice::SeedPredictionHistory()
 			GameClient()->m_aClients[ClientId].m_aPredHookState[Tick % 200] = pChar->Core()->m_HookState;
 			GameClient()->m_aClients[ClientId].m_aPredHookedPlayer[Tick % 200] = pChar->Core()->HookedPlayer();
 			GameClient()->m_aClients[ClientId].m_aPredTick[Tick % 200] = Tick;
+			GameClient()->m_aClients[ClientId].m_aPredFrozen[Tick % 200] = (pChar->m_FreezeTime > 0) ? 1 : 0;
+			GameClient()->m_aClients[ClientId].m_FirstPredFreezeTick = -1;
 			if(i == 0)
 				GameClient()->m_aClients[ClientId].m_MaxPredTick = Tick;
 		}
@@ -2146,6 +2148,19 @@ void CFastPractice::StorePredictionState(int Tick, int FinalTickRegular, int Fin
 		GameClient()->m_aClients[ClientId].m_aPredHookState[Tick % 200] = pChar->Core()->m_HookState;
 		GameClient()->m_aClients[ClientId].m_aPredHookedPlayer[Tick % 200] = pChar->Core()->HookedPlayer();
 		GameClient()->m_aClients[ClientId].m_aPredTick[Tick % 200] = Tick;
+		const uint8_t FrozenNow = (pChar->m_FreezeTime > 0) ? 1 : 0;
+		GameClient()->m_aClients[ClientId].m_aPredFrozen[Tick % 200] = FrozenNow;
+		if(Tick <= FinalTickRegular)
+		{
+			GameClient()->m_aClients[ClientId].m_FirstPredFreezeTick = -1;
+		}
+		else if(FrozenNow &&
+			GameClient()->m_aClients[ClientId].m_FirstPredFreezeTick < 0 &&
+			GameClient()->m_aClients[ClientId].m_aPredTick[FinalTickRegular % 200] == FinalTickRegular &&
+			GameClient()->m_aClients[ClientId].m_aPredFrozen[FinalTickRegular % 200] == 0)
+		{
+			GameClient()->m_aClients[ClientId].m_FirstPredFreezeTick = Tick;
+		}
 		GameClient()->m_aClients[ClientId].m_MaxPredTick = Tick;
 
 		if(Tick > FinalTickRegular && Tick <= FinalTickMove)

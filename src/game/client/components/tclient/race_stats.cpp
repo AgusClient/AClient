@@ -1290,9 +1290,13 @@ void CRaceStats::RenderMiniStatboard()
 	float Height = 300.0f;
 	Graphics()->MapScreenToSize(Width, Height);
 
-	SyncCustomFilterFromConfig();
-
 	int CurrentTick = Client()->GameTick(g_Config.m_ClDummy);
+	if(g_Config.m_AcMiniStatboardCustomFilter != 0 && (CurrentTick != m_LastFilterSyncTick || m_StatsDirty))
+	{
+		m_LastFilterSyncTick = CurrentTick;
+		SyncCustomFilterFromConfig();
+	}
+
 	int LocalTeam = GameClient()->m_Teams.Team(LocalClientId);
 
 	bool NeedUpdate = !m_CacheValid ||

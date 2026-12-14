@@ -139,17 +139,45 @@ float CMenus::OledAlpha() const
 
 AcTheme::SAcThemePalette CMenus::GetActiveTheme() const
 {
-	AcTheme::SAcThemePalette Pal = AcTheme::GetPalette(g_Config.m_AcUiThemePreset, OledAlpha());
-	if(Pal.m_Structured && g_Config.m_AcThemeCustomEnabled)
+	static int s_CachedPreset = -1;
+	static int s_CachedAlpha = -1;
+	static int s_CachedCustomEn = -1;
+	static unsigned int s_CachedBg = 0;
+	static unsigned int s_CachedSurf = 0;
+	static unsigned int s_CachedAcc = 0;
+	static AcTheme::SAcThemePalette s_CachedPalette{};
+
+	const int Preset = g_Config.m_AcUiThemePreset;
+	const int Alpha = g_Config.m_AcOledUiAlpha;
+	const int CustomEn = g_Config.m_AcThemeCustomEnabled;
+	const unsigned int Bg = g_Config.m_AcThemeBgColor;
+	const unsigned int Surf = g_Config.m_AcThemeSurfaceColor;
+	const unsigned int Acc = g_Config.m_AcThemeAccentColor;
+
+	if(s_CachedPreset != Preset ||
+		s_CachedAlpha != Alpha ||
+		s_CachedCustomEn != CustomEn ||
+		(CustomEn != 0 && (s_CachedBg != Bg || s_CachedSurf != Surf || s_CachedAcc != Acc)))
 	{
-		AcTheme::ApplyCustomSwatches(
-			Pal,
-			color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcThemeBgColor, false)),
-			color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcThemeSurfaceColor, false)),
-			color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcThemeAccentColor, false)),
-			OledAlpha());
+		const float AlphaF = std::clamp(Alpha, 60, 98) / 100.0f;
+		s_CachedPalette = AcTheme::GetPalette(Preset, AlphaF);
+		if(s_CachedPalette.m_Structured && CustomEn)
+		{
+			AcTheme::ApplyCustomSwatches(
+				s_CachedPalette,
+				color_cast<ColorRGBA>(ColorHSLA(Bg, false)),
+				color_cast<ColorRGBA>(ColorHSLA(Surf, false)),
+				color_cast<ColorRGBA>(ColorHSLA(Acc, false)),
+				AlphaF);
+		}
+		s_CachedPreset = Preset;
+		s_CachedAlpha = Alpha;
+		s_CachedCustomEn = CustomEn;
+		s_CachedBg = Bg;
+		s_CachedSurf = Surf;
+		s_CachedAcc = Acc;
 	}
-	return Pal;
+	return s_CachedPalette;
 }
 
 ColorRGBA CMenus::GetColorX(float Alpha) const

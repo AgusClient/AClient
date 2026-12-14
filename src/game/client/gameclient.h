@@ -639,6 +639,8 @@ public:
 		int m_aPredHookState[200];
 		int m_aPredHookedPlayer[200];
 		int m_aPredTick[200];
+		uint8_t m_aPredFrozen[200];
+		int m_FirstPredFreezeTick;
 		int m_MaxPredTick;
 		bool m_SpecCharPresent;
 		vec2 m_SpecChar;

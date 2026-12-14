@@ -226,6 +226,7 @@ public:
 	char m_aaFilterNames[MAX_CLIENTS][MAX_NAME_LENGTH] = {};
 	int m_NumFilterNames = 0;
 	int m_FilterVersion = 0;
+	int m_LastFilterSyncTick = -1;
 
 	void WriteCustomFilterToConfig();
 

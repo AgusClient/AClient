@@ -519,6 +519,7 @@ void CRenderTools::RenderTee7(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 				Graphics()->TextureSet(BodyTexture);
 				Graphics()->QuadsBegin();
 				Graphics()->QuadsSetRotation(pAnim->GetBody()->m_Angle * pi * 2);
+				ColorRGBA BodyCol(1.0f, 1.0f, 1.0f, Alpha);
 				if(OutLine)
 				{
 					Graphics()->SetColor(1.0f, 1.0f, 1.0f, Alpha);
@@ -527,7 +528,7 @@ void CRenderTools::RenderTee7(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 				else
 				{
 					const ColorRGBA RawBodyCol = pInfo->m_aSixup[g_Config.m_ClDummy].m_aColors[protocol7::SKINPART_BODY];
-					const ColorRGBA BodyCol = ApplyFinish ? TransformTeeFinishColor(RawBodyCol, FinishMode, FinishStrength) : RawBodyCol;
+					BodyCol = ApplyFinish ? TransformTeeFinishColor(RawBodyCol, FinishMode, FinishStrength) : RawBodyCol;
 					Graphics()->SetColor(BodyCol.WithAlpha(Alpha));
 					Graphics()->SelectSprite7(client_data7::SPRITE_TEE_BODY);
 				}
@@ -537,7 +538,6 @@ void CRenderTools::RenderTee7(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 
 				if(!OutLine && ApplyFinish)
 				{
-					const ColorRGBA BodyCol = TransformTeeFinishColor(pInfo->m_aSixup[g_Config.m_ClDummy].m_aColors[protocol7::SKINPART_BODY], FinishMode, FinishStrength);
 					RenderTeeSpecularSheen(Graphics(), BodyTexture, BodyPos, BaseSize, BaseSize, pAnim->GetBody()->m_Angle * pi * 2, BodyCol, FinishMode, FinishStrength, Alpha, Direction, true);
 				}
 

@@ -3057,6 +3057,8 @@ void CGameClient::OnPredict()
 			m_aClients[i].m_aPredHookState[StartTick % 200] = pChar->Core()->m_HookState;
 			m_aClients[i].m_aPredHookedPlayer[StartTick % 200] = pChar->Core()->HookedPlayer();
 			m_aClients[i].m_aPredTick[StartTick % 200] = StartTick;
+			m_aClients[i].m_aPredFrozen[StartTick % 200] = (pChar->m_FreezeTime > 0) ? 1 : 0;
+			m_aClients[i].m_FirstPredFreezeTick = -1;
 			m_aClients[i].m_MaxPredTick = StartTick;
 		}
 	}
@@ -3186,6 +3188,19 @@ void CGameClient::OnPredict()
 				m_aClients[i].m_aPredHookState[Tick % 200] = pChar->Core()->m_HookState;
 				m_aClients[i].m_aPredHookedPlayer[Tick % 200] = pChar->Core()->HookedPlayer();
 				m_aClients[i].m_aPredTick[Tick % 200] = Tick;
+				const uint8_t FrozenNow = (pChar->m_FreezeTime > 0) ? 1 : 0;
+				m_aClients[i].m_aPredFrozen[Tick % 200] = FrozenNow;
+				if(Tick <= FinalTickRegular)
+				{
+					m_aClients[i].m_FirstPredFreezeTick = -1;
+				}
+				else if(FrozenNow &&
+					m_aClients[i].m_FirstPredFreezeTick < 0 &&
+					m_aClients[i].m_aPredTick[FinalTickRegular % 200] == FinalTickRegular &&
+					m_aClients[i].m_aPredFrozen[FinalTickRegular % 200] == 0)
+				{
+					m_aClients[i].m_FirstPredFreezeTick = Tick;
+				}
 				m_aClients[i].m_MaxPredTick = Tick;
 			}
 
@@ -3833,6 +3848,8 @@ void CGameClient::CClientData::Reset()
 	std::fill(std::begin(m_aPredHookState), std::end(m_aPredHookState), 0);
 	std::fill(std::begin(m_aPredHookedPlayer), std::end(m_aPredHookedPlayer), -1);
 	std::fill(std::begin(m_aPredTick), std::end(m_aPredTick), 0);
+	std::fill(std::begin(m_aPredFrozen), std::end(m_aPredFrozen), 0);
+	m_FirstPredFreezeTick = -1;
 	m_MaxPredTick = -1;
 	m_SpecCharPresent = false;
 	m_SpecChar = vec2(0.0f, 0.0f);
@@ -4626,6 +4643,8 @@ void CGameClient::UpdatePrediction()
 					m_aClients[i].m_aPredHookState[Tick % 200] = pChar->Core()->m_HookState;
 					m_aClients[i].m_aPredHookedPlayer[Tick % 200] = pChar->Core()->HookedPlayer();
 					m_aClients[i].m_aPredTick[Tick % 200] = Tick;
+					m_aClients[i].m_aPredFrozen[Tick % 200] = (pChar->m_FreezeTime > 0) ? 1 : 0;
+					m_aClients[i].m_FirstPredFreezeTick = -1;
 				}
 		}
 	}
@@ -4667,6 +4686,8 @@ void CGameClient::UpdatePrediction()
 			m_aClients[i].m_aPredHookState[CurGameTick % 200] = pChar->Core()->m_HookState;
 			m_aClients[i].m_aPredHookedPlayer[CurGameTick % 200] = pChar->Core()->HookedPlayer();
 			m_aClients[i].m_aPredTick[CurGameTick % 200] = CurGameTick;
+			m_aClients[i].m_aPredFrozen[CurGameTick % 200] = (pChar->m_FreezeTime > 0) ? 1 : 0;
+			m_aClients[i].m_FirstPredFreezeTick = -1;
 		}
 
 	// update the local gameworld with the new snapshot
@@ -4844,12 +4865,23 @@ void CGameClient::UpdateRenderedCharacters()
 						 m_Snap.m_aCharacters[m_Snap.m_LocalClientId].m_Active &&
 						 !(m_Snap.m_pGameInfoObj && (m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_PAUSED)));
 
-	// Resolve local frozen state up-front so all client IDs see the same value this frame
+	// Resolve local frozen state up-front at the regular pred tick so Fast Input lookahead into freeze
+	// does not prematurely mark the player frozen before actually touching freeze.
 	const int FrozenCheckId = PracticeActive ? PracticeControlledId : m_Snap.m_LocalClientId;
-	CCharacter *pLocalFrozenChar = (FrozenCheckId >= 0 && FrozenCheckId < MAX_CLIENTS) ?
-					       (PracticeActive ? m_FastPractice.PracticeWorld().GetCharacterById(FrozenCheckId) : m_PredictedWorld.GetCharacterById(FrozenCheckId)) :
-					       nullptr;
-	Client()->m_IsLocalFrozen = pLocalFrozenChar && pLocalFrozenChar->m_FreezeTime > 0;
+	const int RegularFrozenTick = Client()->PredGameTick(g_Config.m_ClDummy);
+	if(!PracticeActive && FrozenCheckId >= 0 && FrozenCheckId < MAX_CLIENTS &&
+		RegularFrozenTick >= 0 &&
+		m_aClients[FrozenCheckId].m_aPredTick[RegularFrozenTick % 200] == RegularFrozenTick)
+	{
+		Client()->m_IsLocalFrozen = m_aClients[FrozenCheckId].m_aPredFrozen[RegularFrozenTick % 200] != 0;
+	}
+	else
+	{
+		CCharacter *pLocalFrozenChar = (FrozenCheckId >= 0 && FrozenCheckId < MAX_CLIENTS) ?
+						       (PracticeActive ? m_FastPractice.PracticeWorld().GetCharacterById(FrozenCheckId) : m_PredictedWorld.GetCharacterById(FrozenCheckId)) :
+						       nullptr;
+		Client()->m_IsLocalFrozen = pLocalFrozenChar && pLocalFrozenChar->m_FreezeTime > 0;
+	}
 
 	const float FastInputOffsetTicks = AcInputs::EffectiveOffsetTicks(false);
 	const int FastInputTicks = AcInputs::PredictionTicks(FastInputOffsetTicks);
@@ -5302,6 +5334,10 @@ vec2 CGameClient::GetFastInputPos(int ClientId)
  *   - State1 != HOOK_GRABBED y PredTick > BaseTick: usar siempre una unica linea
  *     temporal monotona RecoveryOffsetTicks = clamp(MoveOffsetTicks, 1.0f, 3.0f)
  *     cuando sea menor a FastInputOffsetTicks (nunca esperar a HOOK_RETRACTED).
+ *   - Si la sobre-prediccion toca un bloque de freeze en FirstPredFreezeTick (> BaseTick)
+ *     mientras el tee sigue vivo en BaseTick, DDRaceTick fuerza m_Input.m_Hook = 0 en los ticks
+ *     posteriores y borra el hook (HOOK_IDLE). Acotar EffectiveMaxTick a FirstPredFreezeTick
+ *     mantiene visible el hook real antes de entrar al freeze.
  *   - Si tras ese muestreo State1 <= 0 (HOOK_RETRACTED o HOOK_IDLE): ocultar de
  *     inmediato (OutHookActive = false). NO reintroducir LastActiveTick ni buffers
  *     de retencion artificial del hook.
@@ -5346,8 +5382,22 @@ bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutH
 		m_aClients[ClientId].m_aPredTick[PredTick % 200] != PredTick)
 		return false;
 
-	int SampleTick = PredTick;
-	float SampleIntra = std::clamp(PredIntraTick, 0.0f, 1.0f);
+	int EffectiveMaxTick = PredTick;
+	float EffectiveMaxIntra = std::clamp(PredIntraTick, 0.0f, 1.0f);
+	const int FirstFreezeTick = m_aClients[ClientId].m_FirstPredFreezeTick;
+	const bool UnfrozenAtBase = BaseTick >= 0 &&
+				    m_aClients[ClientId].m_aPredTick[BaseTick % 200] == BaseTick &&
+				    m_aClients[ClientId].m_aPredFrozen[BaseTick % 200] == 0;
+	if(UnfrozenAtBase && FirstFreezeTick > BaseTick && EffectiveMaxTick > FirstFreezeTick &&
+		m_aClients[ClientId].m_aPredTick[(FirstFreezeTick - 1) % 200] == FirstFreezeTick - 1 &&
+		m_aClients[ClientId].m_aPredTick[FirstFreezeTick % 200] == FirstFreezeTick)
+	{
+		EffectiveMaxTick = FirstFreezeTick;
+		EffectiveMaxIntra = 1.0f;
+	}
+
+	int SampleTick = EffectiveMaxTick;
+	float SampleIntra = EffectiveMaxIntra;
 	int State0 = m_aClients[ClientId].m_aPredHookState[(SampleTick - 1) % 200];
 	int State1 = m_aClients[ClientId].m_aPredHookState[SampleTick % 200];
 	if(State1 == HOOK_IDLE)
@@ -5359,7 +5409,7 @@ bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutH
 		return true;
 	}
 
-	if(State1 != HOOK_GRABBED && PredTick > BaseTick)
+	if(State1 != HOOK_GRABBED && EffectiveMaxTick > BaseTick)
 	{
 		const float MoveOffsetTicks = IsLocalForFastInput ? AcInputs::EffectiveOffsetTicksMove(false) : FastInputOffsetTicks;
 		const float RecoveryOffsetTicks = std::clamp(MoveOffsetTicks, 1.0f, 3.0f);
@@ -5368,9 +5418,9 @@ bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutH
 			int RecoveryTick = BaseTick;
 			float RecoveryIntra = BaseIntra;
 			AcInputs::ApplyOffset(RecoveryOffsetTicks, RecoveryTick, RecoveryIntra);
-			if(RecoveryTick >= PredTick)
+			if(RecoveryTick >= EffectiveMaxTick)
 			{
-				RecoveryTick = PredTick - 1;
+				RecoveryTick = EffectiveMaxTick - 1;
 				RecoveryIntra = 1.0f;
 			}
 			if(RecoveryTick > 0 &&
