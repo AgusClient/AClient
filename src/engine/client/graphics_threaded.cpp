@@ -2796,6 +2796,11 @@ int CGraphics_Threaded::WindowOpen()
 	return m_pBackend->WindowOpen();
 }
 
+int CGraphics_Threaded::WindowMinimized()
+{
+	return m_pBackend->WindowMinimized();
+}
+
 void CGraphics_Threaded::SetWindowGrab(bool Grab)
 {
 	m_pBackend->SetWindowGrab(Grab);

@@ -6,6 +6,7 @@
 
 #include <base/math.h>
 #include <base/str.h>
+#include <base/time.h>
 
 #include <engine/graphics.h>
 #include <engine/map.h>
@@ -19,7 +20,175 @@
 #include <game/client/gameclient.h>
 #include <game/mapitems.h>
 
+#include <algorithm>
 #include <cmath>
+
+namespace
+{
+constexpr int AC_TEE_FINISH_OFF = 0;
+constexpr int AC_TEE_FINISH_PASTEL = 1;
+constexpr int AC_TEE_FINISH_GLOSSY = 2;
+constexpr int AC_TEE_FINISH_METALLIC = 3;
+constexpr int AC_TEE_FINISH_NEON = 4;
+constexpr int AC_TEE_FINISH_MATTE = 5;
+
+bool ShouldApplyTeeFinish(bool IsLocal)
+{
+	if(g_Config.m_AcTeeFinishMode <= AC_TEE_FINISH_OFF)
+		return false;
+	const int Target = g_Config.m_AcTeeFinishTarget;
+	return Target == 2 || (Target == 0 && IsLocal) || (Target == 1 && !IsLocal);
+}
+
+ColorRGBA TransformTeeFinishColor(const ColorRGBA &Base, int Mode, float Strength)
+{
+	const float T = std::clamp(Strength, 0.0f, 1.0f);
+	if(Mode <= AC_TEE_FINISH_OFF || T <= 0.0f)
+		return Base;
+
+	ColorHSLA Hsl = color_cast<ColorHSLA>(ColorRGBA(Base.r, Base.g, Base.b, 1.0f));
+	ColorRGBA Out = Base;
+
+	switch(Mode)
+	{
+	case AC_TEE_FINISH_PASTEL:
+		Hsl.s = std::clamp(Hsl.s * (1.0f - 0.42f * T), 0.0f, 1.0f);
+		Hsl.l = std::clamp(Hsl.l + (0.78f - Hsl.l) * (0.58f * T), 0.0f, 0.94f);
+		Out = color_cast<ColorRGBA>(Hsl);
+		Out.r = std::clamp(Out.r + (1.00f - Out.r) * (0.16f * T), 0.0f, 1.0f);
+		Out.g = std::clamp(Out.g + (0.985f - Out.g) * (0.16f * T), 0.0f, 1.0f);
+		Out.b = std::clamp(Out.b + (0.97f - Out.b) * (0.16f * T), 0.0f, 1.0f);
+		break;
+
+	case AC_TEE_FINISH_GLOSSY:
+		if(Hsl.s > 0.02f)
+			Hsl.s = std::clamp(Hsl.s + (1.0f - Hsl.s) * (0.45f * T), 0.0f, 1.0f);
+		Hsl.l = std::clamp(Hsl.l + 0.12f * T, 0.0f, 0.92f);
+		Out = color_cast<ColorRGBA>(Hsl);
+		break;
+
+	case AC_TEE_FINISH_METALLIC:
+		Hsl.s = std::clamp(Hsl.s * (1.0f - 0.18f * T), 0.0f, 1.0f);
+		Hsl.l = std::clamp(Hsl.l * (1.0f - 0.14f * T) + 0.04f * T, 0.12f, 0.85f);
+		Out = color_cast<ColorRGBA>(Hsl);
+		break;
+
+	case AC_TEE_FINISH_NEON:
+		if(Hsl.s > 0.02f)
+			Hsl.s = std::clamp(Hsl.s + (1.0f - Hsl.s) * (0.85f * T), 0.0f, 1.0f);
+		Hsl.l = std::clamp(Hsl.l + (0.56f - Hsl.l) * (0.60f * T), 0.18f, 0.88f);
+		Out = color_cast<ColorRGBA>(Hsl);
+		break;
+
+	case AC_TEE_FINISH_MATTE:
+		Hsl.s = std::clamp(Hsl.s * (1.0f - 0.32f * T), 0.0f, 1.0f);
+		Hsl.l = std::clamp(Hsl.l * (1.0f - 0.12f * T) + 0.06f * T, 0.10f, 0.82f);
+		Out = color_cast<ColorRGBA>(Hsl);
+		break;
+
+	default:
+		return Base;
+	}
+
+	Out.a = Base.a;
+	return Out;
+}
+
+void RenderTeeSpecularSheen(
+	IGraphics *pGraphics,
+	const IGraphics::CTextureHandle &BodyTex,
+	vec2 BodyPos,
+	float Width,
+	float Height,
+	float Rotation,
+	const ColorRGBA &TintColor,
+	int Mode,
+	float Strength,
+	float Alpha,
+	vec2 Dir,
+	bool IsSeven)
+{
+	if(!BodyTex.IsValid() || Mode <= AC_TEE_FINISH_OFF || Mode == AC_TEE_FINISH_MATTE)
+		return;
+
+	const float T = std::clamp(Strength, 0.0f, 1.0f);
+	if(T <= 0.0f || Alpha <= 0.01f)
+		return;
+
+	ColorRGBA TL(0, 0, 0, 0), TR(0, 0, 0, 0), BL(0, 0, 0, 0), BR(0, 0, 0, 0);
+
+	if(Mode == AC_TEE_FINISH_PASTEL)
+	{
+		const float V = 0.10f * T * Alpha;
+		TL = ColorRGBA(1.0f, 0.98f, 0.97f, V);
+		TR = TL;
+		BL = ColorRGBA(0.98f, 0.99f, 1.0f, V * 0.7f);
+		BR = BL;
+	}
+	else if(Mode == AC_TEE_FINISH_GLOSSY)
+	{
+		float Phase = 0.5f;
+		if(g_Config.m_AcTeeFinishAnim)
+		{
+			const float Sec = (float)(time_get() % (time_freq() * 60)) / (float)time_freq();
+			Phase = 0.5f + 0.5f * std::sin(Sec * 2.2f + Dir.x * 1.4f);
+		}
+		const float TopMain = (0.28f + 0.10f * Phase) * T * Alpha;
+		const float TopSide = (0.18f + 0.08f * (1.0f - Phase)) * T * Alpha;
+		TL = ColorRGBA(1.0f, 1.0f, 1.0f, TopMain);
+		TR = ColorRGBA(0.95f, 0.98f, 1.0f, TopSide);
+		BL = ColorRGBA(TintColor.r, TintColor.g, TintColor.b, 0.06f * T * Alpha);
+		BR = ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f);
+	}
+	else if(Mode == AC_TEE_FINISH_METALLIC)
+	{
+		float Phase = 0.65f;
+		if(g_Config.m_AcTeeFinishAnim)
+		{
+			const float Sec = (float)(time_get() % (time_freq() * 60)) / (float)time_freq();
+			Phase = 0.5f + 0.5f * std::sin(Sec * 2.6f + Dir.x * 1.8f);
+		}
+		const float HighA = (0.34f + 0.24f * Phase) * T * Alpha;
+		const float HighB = (0.16f + 0.20f * (1.0f - Phase)) * T * Alpha;
+		const float Rim = 0.14f * T * Alpha;
+		const float Cr = std::clamp(0.74f + TintColor.r * 0.26f, 0.0f, 1.0f);
+		const float Cg = std::clamp(0.77f + TintColor.g * 0.23f, 0.0f, 1.0f);
+		const float Cb = std::clamp(0.84f + TintColor.b * 0.16f, 0.0f, 1.0f);
+		TL = ColorRGBA(Cr, Cg, Cb, HighA);
+		TR = ColorRGBA(0.92f, 0.96f, 1.0f, HighB);
+		BL = ColorRGBA(Cr * 0.75f, Cg * 0.78f, Cb * 0.85f, Rim);
+		BR = ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f);
+	}
+	else if(Mode == AC_TEE_FINISH_NEON)
+	{
+		const float TopV = 0.30f * T * Alpha;
+		const float BotV = 0.16f * T * Alpha;
+		TL = ColorRGBA(TintColor.r, TintColor.g, TintColor.b, TopV);
+		TR = ColorRGBA(std::min(1.0f, TintColor.r + 0.20f), std::min(1.0f, TintColor.g + 0.20f), std::min(1.0f, TintColor.b + 0.20f), TopV);
+		BL = ColorRGBA(TintColor.r, TintColor.g, TintColor.b, BotV);
+		BR = BL;
+	}
+	else
+	{
+		return;
+	}
+
+	pGraphics->TextureSet(BodyTex);
+	pGraphics->BlendAdditive();
+	pGraphics->QuadsBegin();
+	pGraphics->QuadsSetRotation(Rotation);
+	if(IsSeven)
+		pGraphics->SelectSprite7(client_data7::SPRITE_TEE_BODY);
+	else
+		pGraphics->QuadsSetSubset(0.0f, 0.0f, 1.0f, 1.0f);
+	pGraphics->SetColor4(TL, TR, BL, BR);
+	IGraphics::CQuadItem SheenQuad(BodyPos.x, BodyPos.y, Width, Height);
+	pGraphics->QuadsDraw(&SheenQuad, 1);
+	pGraphics->QuadsEnd();
+	pGraphics->BlendNormal();
+	pGraphics->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+}
+} // namespace
 
 CSkinDescriptor::CSkinDescriptor()
 {
@@ -279,6 +448,10 @@ void CRenderTools::RenderTee7(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 	float SizeMultiplier = (g_Config.m_TcTinyTeeSize / 100.0f);
 	bool TinyTee = g_Config.m_TcTinyTees && (IsLocal || g_Config.m_TcTinyTeesOthers);
 
+	const bool ApplyFinish = ShouldApplyTeeFinish(IsLocal);
+	const int FinishMode = g_Config.m_AcTeeFinishMode;
+	const float FinishStrength = std::clamp(g_Config.m_AcTeeFinishStrength / 100.0f, 0.0f, 1.0f);
+
 	// first pass we draw the outline
 	// second pass we draw the filling
 	for(int Pass = 0; Pass < 2; Pass++)
@@ -353,12 +526,20 @@ void CRenderTools::RenderTee7(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 				}
 				else
 				{
-					Graphics()->SetColor(pInfo->m_aSixup[g_Config.m_ClDummy].m_aColors[protocol7::SKINPART_BODY].WithAlpha(Alpha));
+					const ColorRGBA RawBodyCol = pInfo->m_aSixup[g_Config.m_ClDummy].m_aColors[protocol7::SKINPART_BODY];
+					const ColorRGBA BodyCol = ApplyFinish ? TransformTeeFinishColor(RawBodyCol, FinishMode, FinishStrength) : RawBodyCol;
+					Graphics()->SetColor(BodyCol.WithAlpha(Alpha));
 					Graphics()->SelectSprite7(client_data7::SPRITE_TEE_BODY);
 				}
 				Item = BodyItem;
 				Graphics()->QuadsDraw(&Item, 1);
 				Graphics()->QuadsEnd();
+
+				if(!OutLine && ApplyFinish)
+				{
+					const ColorRGBA BodyCol = TransformTeeFinishColor(pInfo->m_aSixup[g_Config.m_ClDummy].m_aColors[protocol7::SKINPART_BODY], FinishMode, FinishStrength);
+					RenderTeeSpecularSheen(Graphics(), BodyTexture, BodyPos, BaseSize, BaseSize, pAnim->GetBody()->m_Angle * pi * 2, BodyCol, FinishMode, FinishStrength, Alpha, Direction, true);
+				}
 
 				// draw marking
 				const IGraphics::CTextureHandle &MarkingTexture = pInfo->m_aSixup[g_Config.m_ClDummy].PartTexture(protocol7::SKINPART_MARKING);
@@ -494,11 +675,13 @@ void CRenderTools::RenderTee7(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 				float ColorScale = 1.0f;
 				if(Indicate)
 					ColorScale = 0.5f;
+				const ColorRGBA &RawFeetCol = pInfo->m_aSixup[g_Config.m_ClDummy].m_aColors[protocol7::SKINPART_FEET];
+				const ColorRGBA FeetCol = ApplyFinish ? TransformTeeFinishColor(RawFeetCol, FinishMode, FinishStrength) : RawFeetCol;
 				Graphics()->SetColor(
-					pInfo->m_aSixup[g_Config.m_ClDummy].m_aColors[protocol7::SKINPART_FEET].r * ColorScale,
-					pInfo->m_aSixup[g_Config.m_ClDummy].m_aColors[protocol7::SKINPART_FEET].g * ColorScale,
-					pInfo->m_aSixup[g_Config.m_ClDummy].m_aColors[protocol7::SKINPART_FEET].b * ColorScale,
-					pInfo->m_aSixup[g_Config.m_ClDummy].m_aColors[protocol7::SKINPART_FEET].a * Alpha);
+					FeetCol.r * ColorScale,
+					FeetCol.g * ColorScale,
+					FeetCol.b * ColorScale,
+					FeetCol.a * Alpha);
 				Graphics()->SelectSprite7(client_data7::SPRITE_TEE_FOOT);
 			}
 
@@ -520,6 +703,11 @@ void CRenderTools::RenderTee6(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 	bool TinyTee = g_Config.m_TcTinyTees && (IsLocal || g_Config.m_TcTinyTeesOthers);
 
 	const CSkin::CSkinTextures *pSkinTextures = pInfo->m_CustomColoredSkin ? &pInfo->m_ColorableRenderSkin : &pInfo->m_OriginalRenderSkin;
+	const bool ApplyFinish = ShouldApplyTeeFinish(IsLocal);
+	const int FinishMode = g_Config.m_AcTeeFinishMode;
+	const float FinishStrength = std::clamp(g_Config.m_AcTeeFinishStrength / 100.0f, 0.0f, 1.0f);
+	const ColorRGBA BodyFinishColor = ApplyFinish ? TransformTeeFinishColor(pInfo->m_ColorBody, FinishMode, FinishStrength) : pInfo->m_ColorBody;
+	const ColorRGBA FeetFinishColor = ApplyFinish ? TransformTeeFinishColor(pInfo->m_ColorFeet, FinishMode, FinishStrength) : pInfo->m_ColorFeet;
 
 	// first pass we draw the outline
 	// second pass we draw the filling
@@ -543,12 +731,31 @@ void CRenderTools::RenderTee6(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 				Graphics()->QuadsSetRotation(pAnim->GetBody()->m_Angle * pi * 2);
 
 				// draw body
-				Graphics()->SetColor(pInfo->m_ColorBody.r, pInfo->m_ColorBody.g, pInfo->m_ColorBody.b, Alpha);
+				const ColorRGBA DrawBodyColor = OutLine ? pInfo->m_ColorBody : BodyFinishColor;
+				if(!OutLine && ApplyFinish && FinishMode == AC_TEE_FINISH_METALLIC)
+				{
+					const float T = FinishStrength;
+					Graphics()->SetColor(
+						std::clamp(DrawBodyColor.r * (1.0f - 0.10f * T) + 0.05f * T, 0.0f, 1.0f),
+						std::clamp(DrawBodyColor.g * (1.0f - 0.08f * T) + 0.06f * T, 0.0f, 1.0f),
+						std::clamp(DrawBodyColor.b * (1.0f - 0.05f * T) + 0.08f * T, 0.0f, 1.0f),
+						Alpha);
+				}
+				else
+				{
+					Graphics()->SetColor(DrawBodyColor.r, DrawBodyColor.g, DrawBodyColor.b, Alpha);
+				}
 				vec2 BodyPos = Position + vec2(pAnim->GetBody()->m_X, pAnim->GetBody()->m_Y) * AnimScale;
 				float BodyScale;
 				GetRenderTeeBodyScale(BaseSize, BodyScale);
 				Graphics()->TextureSet(OutLine == 1 ? pSkinTextures->m_BodyOutline : pSkinTextures->m_Body);
 				Graphics()->RenderQuadContainerAsSprite(m_TeeQuadContainerIndex, OutLine, BodyPos.x, BodyPos.y, BodyScale, BodyScale);
+
+				if(!OutLine && ApplyFinish)
+				{
+					const float QuadSize = 64.0f * BodyScale;
+					RenderTeeSpecularSheen(Graphics(), pSkinTextures->m_Body, BodyPos, QuadSize, QuadSize, pAnim->GetBody()->m_Angle * pi * 2, BodyFinishColor, FinishMode, FinishStrength, Alpha, Direction, false);
+				}
 
 				// draw eyes
 				if(Pass == 1)
@@ -627,7 +834,8 @@ void CRenderTools::RenderTee6(const CAnimState *pAnim, const CTeeRenderInfo *pIn
 					ColorScale = 0.5f;
 			}
 
-			Graphics()->SetColor(pInfo->m_ColorFeet.r * ColorScale, pInfo->m_ColorFeet.g * ColorScale, pInfo->m_ColorFeet.b * ColorScale, Alpha);
+			const ColorRGBA DrawFeetColor = OutLine ? pInfo->m_ColorFeet : FeetFinishColor;
+			Graphics()->SetColor(DrawFeetColor.r * ColorScale, DrawFeetColor.g * ColorScale, DrawFeetColor.b * ColorScale, Alpha);
 
 			if(g_Config.m_TcWhiteFeet && pInfo->m_CustomColoredSkin)
 			{

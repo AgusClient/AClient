@@ -562,8 +562,9 @@ void CScoreboard::RenderSpectators(CUIRect Spectators)
 				const bool CanMod = Client()->RconAuthed() && !m_ScoreboardPopupContext.m_IsLocal;
 				const bool ShowGameSkinActions = !m_ScoreboardPopupContext.m_IsLocal && g_Config.m_AcScoreboardGameSkinActions != 0;
 				const float ExtraGameSkinHeight = ShowGameSkinActions ? 41.0f : 0.0f;
+				const float ExtraStatsFilterHeight = !m_ScoreboardPopupContext.m_IsLocal ? 21.0f : 0.0f;
 				const float Width = (CanMod || ShowGameSkinActions) ? 160.0f : 125.0f;
-				const float Height = (CanMod ? 238.0f : (m_ScoreboardPopupContext.m_IsLocal ? 73.0f : 124.5f)) + ExtraGameSkinHeight;
+				const float Height = (CanMod ? 238.0f : (m_ScoreboardPopupContext.m_IsLocal ? 73.0f : 124.5f)) + ExtraGameSkinHeight + ExtraStatsFilterHeight;
 
 				Ui()->DoPopupMenu(&m_ScoreboardPopupContext, Ui()->MouseX(), Ui()->MouseY(), Width,
 					Height, &m_ScoreboardPopupContext, CScoreboardPopupContext::Render);
@@ -874,8 +875,9 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 					const bool CanMod = Client()->RconAuthed() && !m_ScoreboardPopupContext.m_IsLocal;
 					const bool ShowGameSkinActions = !m_ScoreboardPopupContext.m_IsLocal && g_Config.m_AcScoreboardGameSkinActions != 0;
 					const float ExtraGameSkinHeight = ShowGameSkinActions ? 41.0f : 0.0f;
+					const float ExtraStatsFilterHeight = !m_ScoreboardPopupContext.m_IsLocal ? 21.0f : 0.0f;
 					const float Width = (CanMod || ShowGameSkinActions) ? 160.0f : 125.0f;
-					const float Height = (CanMod ? 238.0f : (m_ScoreboardPopupContext.m_IsLocal ? 101.5f : 152.0f)) + ExtraGameSkinHeight;
+					const float Height = (CanMod ? 238.0f : (m_ScoreboardPopupContext.m_IsLocal ? 101.5f : 152.0f)) + ExtraGameSkinHeight + ExtraStatsFilterHeight;
 
 					Ui()->DoPopupMenu(&m_ScoreboardPopupContext, Ui()->MouseX(), Ui()->MouseY(), Width,
 						Height, &m_ScoreboardPopupContext, CScoreboardPopupContext::Render);
@@ -1759,6 +1761,29 @@ CUi::EPopupMenuFunctionResult CScoreboard::CScoreboardPopupContext::Render(void 
 					}
 					return CUi::POPUP_CLOSE_CURRENT;
 				}
+			}
+		}
+
+		if(!pPopupContext->m_IsLocal)
+		{
+			CRaceStats &RaceStats = pScoreboard->GameClient()->m_RaceStats;
+			RaceStats.SyncCustomFilterFromConfig();
+			const bool InStatsFilter = RaceStats.IsPlayerInCustomFilter(Client.m_aName);
+			View.HSplitTop(ItemSpacing * 1.5f, nullptr, &View);
+			View.HSplitTop(ButtonSize, &Container, &View);
+			const char *pStatsLabel = InStatsFilter ? TCLocalize("Stats Overlay: Quitar") : TCLocalize("Stats Overlay: + Mostrar");
+			ColorRGBA StatsBtnColor = InStatsFilter ?
+				ColorRGBA(0.90f, 0.38f, 0.38f, 0.62f * pUi->ButtonColorMul(&pPopupContext->m_StatsFilterButton)) :
+				ColorRGBA(0.28f, 0.78f, 0.55f, 0.62f * pUi->ButtonColorMul(&pPopupContext->m_StatsFilterButton));
+			if(pUi->DoButton_PopupMenu(&pPopupContext->m_StatsFilterButton, pStatsLabel, &Container, FontSize - 2.0f, TEXTALIGN_MC, 0.0f, false, true, StatsBtnColor))
+			{
+				RaceStats.TogglePlayerInCustomFilter(Client.m_aName);
+				if(!InStatsFilter)
+					g_Config.m_AcMiniStatboardCustomFilter = 1;
+				char aBuf[192];
+				str_format(aBuf, sizeof(aBuf), "[AClient] Filtro Stats: '%s' %s", Client.m_aName, !InStatsFilter ? TCLocalize("agregado") : TCLocalize("quitado"));
+				pScoreboard->GameClient()->Echo(aBuf);
+				return CUi::POPUP_CLOSE_CURRENT;
 			}
 		}
 

@@ -318,11 +318,19 @@ void CMenus::RenderSettingsDDNet(CUIRect MainView)
 		else if(State == CTClient::UPDATE_STATE_DOWNLOADING)
 		{
 			int Percent = GameClient()->m_TClient.GetUpdatePercent();
-			str_format(aBuf, sizeof(aBuf), Localize("Descargando DDNet.exe: %d%%"), Percent);
+			const char *pDlVer = GameClient()->m_TClient.GetDownloadingVersion();
+			if(pDlVer[0] != '\0')
+				str_format(aBuf, sizeof(aBuf), Localize("Descargando %s: %d%%"), pDlVer, Percent);
+			else
+				str_format(aBuf, sizeof(aBuf), Localize("Descargando DDNet.exe: %d%%"), Percent);
 		}
 		else if(State == CTClient::UPDATE_STATE_NEED_RESTART)
 		{
-			str_copy(aBuf, Localize("AClient actualizado!"));
+			const char *pDlVer = GameClient()->m_TClient.GetDownloadingVersion();
+			if(pDlVer[0] != '\0')
+				str_format(aBuf, sizeof(aBuf), Localize("AClient %s descargada!"), pDlVer);
+			else
+				str_copy(aBuf, Localize("AClient actualizado!"));
 			UpdaterRect.VSplitLeft(TextRender()->TextWidth(14.0f, aBuf, -1, -1.0f) + 10.0f, &UpdaterRect, &Button);
 			Button.VSplitLeft(100.0f, &Button, nullptr);
 			static CButtonContainer s_ButtonRestart;

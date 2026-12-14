@@ -3,6 +3,7 @@
 #include "data_version.h"
 
 #include <base/detect.h>
+#include <base/hash.h>
 #include <base/io.h>
 #include <base/log.h>
 #include <base/time.h>
@@ -31,6 +32,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #if defined(CONF_FAMILY_WINDOWS)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -104,14 +106,86 @@ struct SBackgroundAlertState
 SBackgroundAlertState gs_BgAlerts;
 } // namespace
 
-static constexpr const char *ACLIENT_LATEST_RELEASE_URL = "https://api.github.com/repos/AgusClient/AClient/releases?per_page=15";
+static constexpr const char *ACLIENT_LATEST_RELEASE_URL = "https://api.github.com/repos/AgusClient/AClient/releases?per_page=100";
+
+static void ParseSemVerArray(const char *pStr, int aOut[4])
+{
+	aOut[0] = -1;
+	aOut[1] = -1;
+	aOut[2] = -1;
+	aOut[3] = -1;
+	if(!pStr || !*pStr)
+		return;
+
+	if(*pStr == 'v' || *pStr == 'V')
+		pStr++;
+
+	int aVersion[3] = {0, 0, 0};
+	const char *pCur = pStr;
+	int Part = 0;
+	while(*pCur && *pCur != '-' && Part < 3)
+	{
+		if(*pCur < '0' || *pCur > '9')
+			return;
+		int Val = 0;
+		while(*pCur >= '0' && *pCur <= '9')
+		{
+			Val = Val * 10 + (*pCur - '0');
+			pCur++;
+		}
+		aVersion[Part++] = Val;
+		if(*pCur == '.')
+			pCur++;
+		else if(*pCur != '\0' && *pCur != '-')
+			return;
+	}
+	if(Part == 0)
+		return;
+
+	int PreNum = std::numeric_limits<int>::max();
+	if(*pCur == '-')
+	{
+		const char *pSuffix = pCur + 1;
+		if(str_startswith_nocase(pSuffix, "pre"))
+		{
+			const char *pDigits = pSuffix + 3;
+			PreNum = (*pDigits != '\0' && str_isallnum(pDigits)) ? str_toint(pDigits) : 0;
+		}
+		else
+		{
+			PreNum = 0;
+		}
+	}
+
+	aOut[0] = aVersion[0];
+	aOut[1] = aVersion[1];
+	aOut[2] = aVersion[2];
+	aOut[3] = PreNum;
+}
+
+static bool IsValidParsedVersion(const int aVer[4])
+{
+	return aVer[0] >= 0;
+}
+
+static bool IsVersionGreater(const int aLhs[4], const int aRhs[4])
+{
+	for(int i = 0; i < 4; ++i)
+	{
+		if(aLhs[i] != aRhs[i])
+			return aLhs[i] > aRhs[i];
+	}
+	return false;
+}
 
 CTClient::CTClient()
 {
 	OnReset();
+	m_vReleases.reserve(32);
 
 	// Fallback offline releases
 	CAClientRelease Rel273;
+	Rel273.m_IsPrerelease = true;
 	str_copy(Rel273.m_aTag, "v2.7.3-pre1", sizeof(Rel273.m_aTag));
 	str_copy(Rel273.m_aName, "AClient v2.7.3-pre1 (Pre-Release)", sizeof(Rel273.m_aName));
 	str_copy(Rel273.m_aPublishedAt, "2026-11-10", sizeof(Rel273.m_aPublishedAt));
@@ -259,6 +333,9 @@ CTClient::CTClient()
 		"- **Tema Dark-Glass & Violet Hover**: Nuevo diseno estetico moderno con bordes redondeados y efectos glassmorphism.\n"
 		"- **Fast Input Reordenado**: Priorizacion de configuraciones de red y prediccion al inicio del menu.";
 	m_vReleases.push_back(Rel265);
+
+	for(CAClientRelease &Rel : m_vReleases)
+		ParseSemVerArray(Rel.m_aTag, Rel.m_aParsedVer);
 }
 
 void CTClient::ConRandomTee(IConsole::IResult *pResult, void *pUserData) {}
@@ -1053,22 +1130,39 @@ void CTClient::OnRender()
 		m_UpdatePercent = m_pDownloadTask->Progress();
 		if(m_pDownloadTask->State() == EHttpState::DONE)
 		{
-			if(ReplaceExecutable())
+			const char *pInstalledVer = m_aDownloadingVersion[0] != '\0' ? m_aDownloadingVersion : m_aLatestVersion;
+			if(m_pDownloadTask->StatusCode() >= 400)
 			{
-				m_UpdateState = UPDATE_STATE_NEED_RESTART;
-				str_copy(m_aUpdateStatus, "Actualizacion completada. Reinicie el juego.", sizeof(m_aUpdateStatus));
+				m_UpdateState = UPDATE_STATE_FAIL;
+				str_format(m_aUpdateStatus, sizeof(m_aUpdateStatus), "Error HTTP %d al descargar la version.", m_pDownloadTask->StatusCode());
 			}
 			else
 			{
-				m_UpdateState = UPDATE_STATE_FAIL;
-				str_copy(m_aUpdateStatus, "Fallo al reemplazar ejecutable.", sizeof(m_aUpdateStatus));
+				m_aUpdateStatus[0] = '\0';
+				if(ReplaceExecutable())
+				{
+					m_UpdateState = UPDATE_STATE_NEED_RESTART;
+					if(m_DownloadHashVerified)
+						str_format(m_aUpdateStatus, sizeof(m_aUpdateStatus), "Version %s instalada (SHA-256 OK). Reinicie el juego.", pInstalledVer);
+					else
+						str_format(m_aUpdateStatus, sizeof(m_aUpdateStatus), "Version %s instalada. Reinicie el juego.", pInstalledVer);
+				}
+				else
+				{
+					m_UpdateState = UPDATE_STATE_FAIL;
+					if(m_aUpdateStatus[0] == '\0')
+						str_copy(m_aUpdateStatus, "Fallo al reemplazar ejecutable.", sizeof(m_aUpdateStatus));
+				}
 			}
 			m_pDownloadTask = nullptr;
 		}
 		else if(m_pDownloadTask->State() == EHttpState::ERROR || m_pDownloadTask->State() == EHttpState::ABORTED)
 		{
 			m_UpdateState = UPDATE_STATE_FAIL;
-			str_copy(m_aUpdateStatus, "Fallo al descargar actualizacion.", sizeof(m_aUpdateStatus));
+			if(m_aDownloadingSha256[0] != '\0')
+				str_copy(m_aUpdateStatus, "Error al descargar o verificar SHA-256.", sizeof(m_aUpdateStatus));
+			else
+				str_copy(m_aUpdateStatus, "Fallo al descargar actualizacion.", sizeof(m_aUpdateStatus));
 			m_pDownloadTask = nullptr;
 		}
 	}
@@ -1103,12 +1197,14 @@ void CTClient::ResetTClientInfoTask()
 
 void CTClient::FetchTClientInfo(bool Force)
 {
+	if(m_UpdateState == UPDATE_STATE_DOWNLOADING || m_UpdateState == UPDATE_STATE_NEED_RESTART)
+		return;
 	if(!Force && m_UpdateState != UPDATE_STATE_IDLE && m_UpdateState != UPDATE_STATE_FAIL)
 		return;
 
 	static int64_t s_LastReleaseFetchTime = 0;
 	const int64_t Now = time_get();
-	const int64_t MinCooldown = (m_FetchedTClientInfo && m_UpdateState != UPDATE_STATE_FAIL) ? (time_freq() * 30) : (time_freq() * 10);
+	const int64_t MinCooldown = Force ? (time_freq() * 2) : ((m_FetchedTClientInfo && m_UpdateState != UPDATE_STATE_FAIL) ? (time_freq() * 30) : (time_freq() * 10));
 	if(s_LastReleaseFetchTime > 0 && (Now - s_LastReleaseFetchTime) < MinCooldown)
 		return;
 
@@ -1125,39 +1221,25 @@ void CTClient::FetchTClientInfo(bool Force)
 	str_copy(aUrl, ACLIENT_LATEST_RELEASE_URL, sizeof(aUrl));
 	m_pTClientInfoTask = HttpGet(aUrl);
 	m_pTClientInfoTask->Timeout(CTimeout{10000, 0, 500, 10});
+	m_pTClientInfoTask->MaxResponseSize(2 * 1024 * 1024);
 	m_pTClientInfoTask->IpResolve(IPRESOLVE::V4);
 	m_pTClientInfoTask->Header("User-Agent: AClient");
+	m_pTClientInfoTask->Header("Accept: application/vnd.github+json");
 	Http()->Run(m_pTClientInfoTask);
 
 	m_UpdateState = UPDATE_STATE_CHECKING;
 	str_copy(m_aUpdateStatus, "Buscando actualizacion...", sizeof(m_aUpdateStatus));
 }
 
-typedef std::tuple<int, int, int> TVersion;
-static const TVersion gs_InvalidTCVersion = std::make_tuple(-1, -1, -1);
-
-static TVersion ParseSemVer(const char *pStr)
+bool CTClient::IsSameVersionTag(const char *pTag, const char *pVersion)
 {
-	if(!pStr || !*pStr)
-		return gs_InvalidTCVersion;
-
-	if(*pStr == 'v' || *pStr == 'V')
-		pStr++;
-
-	int aVersion[3] = {0, 0, 0};
-	char aBuf[64];
-	str_copy(aBuf, pStr, sizeof(aBuf));
-
-	char *p = aBuf;
-	char *pToken = strtok(p, ".");
-	for(int i = 0; i < 3 && pToken; ++i)
-	{
-		if(!str_isallnum(pToken))
-			return gs_InvalidTCVersion;
-		aVersion[i] = str_toint(pToken);
-		pToken = strtok(nullptr, ".");
-	}
-	return std::make_tuple(aVersion[0], aVersion[1], aVersion[2]);
+	if(!pTag || !pVersion)
+		return false;
+	if(*pTag == 'v' || *pTag == 'V')
+		pTag++;
+	if(*pVersion == 'v' || *pVersion == 'V')
+		pVersion++;
+	return str_comp_nocase(pTag, pVersion) == 0;
 }
 
 void CTClient::FinishTClientInfo()
@@ -1181,7 +1263,7 @@ void CTClient::FinishTClientInfo()
 
 	std::vector<CAClientRelease> vNewReleases;
 
-	auto ParseReleaseObject = [&](const json_value &Rel, bool IsLatest) {
+	auto ParseReleaseObject = [&](const json_value &Rel) {
 		const json_value &Draft = Rel["draft"];
 		bool IsDraft = (Draft.type == json_boolean && Draft.u.boolean);
 		if(IsDraft)
@@ -1197,13 +1279,20 @@ void CTClient::FinishTClientInfo()
 		const json_value &Name = Rel["name"];
 		const json_value &Body = Rel["body"];
 		const json_value &PublishedAt = Rel["published_at"];
+		const json_value &HtmlUrl = Rel["html_url"];
 
 		if(TagName.type == json_string)
+		{
 			str_copy(Entry.m_aTag, (const char *)TagName, sizeof(Entry.m_aTag));
+			ParseSemVerArray(Entry.m_aTag, Entry.m_aParsedVer);
+		}
 		if(Name.type == json_string)
 			str_copy(Entry.m_aName, (const char *)Name, sizeof(Entry.m_aName));
 		else if(Entry.m_aTag[0])
 			str_copy(Entry.m_aName, Entry.m_aTag, sizeof(Entry.m_aName));
+
+		if(HtmlUrl.type == json_string)
+			str_copy(Entry.m_aHtmlUrl, (const char *)HtmlUrl, sizeof(Entry.m_aHtmlUrl));
 
 		if(PublishedAt.type == json_string)
 		{
@@ -1223,146 +1312,189 @@ void CTClient::FinishTClientInfo()
 		if(Body.type == json_string)
 			Entry.m_Body = (const char *)Body;
 
-		if(Entry.m_aTag[0] != '\0')
-			vNewReleases.push_back(std::move(Entry));
-
-		if(IsLatest && TagName.type == json_string)
+		const json_value &Assets = Rel["assets"];
+		if(Assets.type == json_array)
 		{
-			char aRemoteVersion[64];
-			str_copy(aRemoteVersion, (const char *)TagName, sizeof(aRemoteVersion));
-
-			TVersion RemoteVer = ParseSemVer(aRemoteVersion);
-			TVersion LocalVer = ParseSemVer(ACLIENT_VERSION);
-
-			if(RemoteVer != gs_InvalidTCVersion && RemoteVer > LocalVer)
+			for(unsigned int i = 0; i < Assets.u.array.length; ++i)
 			{
-				const json_value &Assets = Rel["assets"];
-				bool FoundAsset = false;
-				if(Assets.type == json_array)
+				const json_value &Asset = *Assets.u.array.values[i];
+				const json_value &AssetName = Asset["name"];
+				const json_value &DownloadUrl = Asset["browser_download_url"];
+				if(AssetName.type == json_string && DownloadUrl.type == json_string)
 				{
-					for(unsigned int i = 0; i < Assets.u.array.length; ++i)
+					const char *pAssetName = (const char *)AssetName;
+					const char *pUrl = (const char *)DownloadUrl;
+					if(str_comp_nocase(pAssetName, "DDNet.exe") == 0)
 					{
-						const json_value &Asset = *Assets.u.array.values[i];
-						const json_value &AssetName = Asset["name"];
-						const json_value &DownloadUrl = Asset["browser_download_url"];
-
-						if(AssetName.type == json_string && DownloadUrl.type == json_string)
+						str_copy(Entry.m_aDownloadUrl, pUrl, sizeof(Entry.m_aDownloadUrl));
+						const json_value &AssetSize = Asset["size"];
+						if(AssetSize.type == json_integer && AssetSize.u.integer > 0)
+							Entry.m_DownloadSize = AssetSize.u.integer;
+						const json_value &AssetDigest = Asset["digest"];
+						if(AssetDigest.type == json_string)
 						{
-							if(str_comp_nocase((const char *)AssetName, "DDNet.exe") == 0)
+							const char *pDigest = (const char *)AssetDigest;
+							const char *pHex = str_startswith_nocase(pDigest, "sha256:");
+							if(pHex)
 							{
-								str_copy(m_aDownloadUrl, (const char *)DownloadUrl, sizeof(m_aDownloadUrl));
-								FoundAsset = true;
-								break;
+								SHA256_DIGEST ParsedDigest;
+								if(sha256_from_str(&ParsedDigest, pHex) == 0)
+									str_copy(Entry.m_aDownloadSha256, pHex, sizeof(Entry.m_aDownloadSha256));
 							}
 						}
 					}
-				}
-
-				if(FoundAsset)
-				{
-					str_copy(m_aLatestVersion, aRemoteVersion, sizeof(m_aLatestVersion));
-					str_copy(m_aVersionStr, aRemoteVersion, sizeof(m_aVersionStr));
-					m_UpdateState = UPDATE_STATE_AVAILABLE;
-					str_format(m_aUpdateStatus, sizeof(m_aUpdateStatus), "Nueva version disponible: %s", aRemoteVersion);
-				}
-				else
-				{
-					m_UpdateState = UPDATE_STATE_FAIL;
-					str_copy(m_aUpdateStatus, "Asset DDNet.exe no encontrado en release", sizeof(m_aUpdateStatus));
+					else if(Entry.m_aZipDownloadUrl[0] == '\0' && str_endswith_nocase(pAssetName, ".zip"))
+					{
+						str_copy(Entry.m_aZipDownloadUrl, pUrl, sizeof(Entry.m_aZipDownloadUrl));
+					}
 				}
 			}
-			else
-			{
-				m_aVersionStr[0] = '0';
-				m_aVersionStr[1] = '\0';
-				str_copy(m_aLatestVersion, ACLIENT_VERSION, sizeof(m_aLatestVersion));
-				m_UpdateState = UPDATE_STATE_IDLE;
-				str_copy(m_aUpdateStatus, "Cliente al dia", sizeof(m_aUpdateStatus));
-			}
-			m_FetchedTClientInfo = true;
 		}
-	};
 
-	bool FoundLatestOfficial = false;
+		if(Entry.m_aTag[0] != '\0')
+			vNewReleases.push_back(std::move(Entry));
+	};
 
 	if(Json.type == json_array)
 	{
-		for(unsigned int i = 0; i < Json.u.array.length && i < 15; ++i)
+		for(unsigned int i = 0; i < Json.u.array.length && i < 100; ++i)
 		{
 			const json_value &Rel = *Json.u.array.values[i];
 			if(Rel.type == json_object)
-			{
-				const json_value &Draft = Rel["draft"];
-				bool IsDraft = (Draft.type == json_boolean && Draft.u.boolean);
-				if(IsDraft)
-					continue;
-
-				const json_value &Prerelease = Rel["prerelease"];
-				bool IsPrerelease = (Prerelease.type == json_boolean && Prerelease.u.boolean);
-
-				bool IsLatestCandidate = false;
-				if(!FoundLatestOfficial && !IsPrerelease)
-				{
-					IsLatestCandidate = true;
-					FoundLatestOfficial = true;
-				}
-
-				ParseReleaseObject(Rel, IsLatestCandidate);
-			}
+				ParseReleaseObject(Rel);
 		}
 	}
 	else if(Json.type == json_object)
 	{
-		const json_value &Draft = Json["draft"];
-		bool IsDraft = (Draft.type == json_boolean && Draft.u.boolean);
-		const json_value &Prerelease = Json["prerelease"];
-		bool IsPrerelease = (Prerelease.type == json_boolean && Prerelease.u.boolean);
-
-		bool IsLatestCandidate = !IsDraft && !IsPrerelease;
-		if(IsLatestCandidate)
-			FoundLatestOfficial = true;
-
-		ParseReleaseObject(Json, IsLatestCandidate);
+		ParseReleaseObject(Json);
 	}
 
-	if(!FoundLatestOfficial)
+	json_value_free(pJson);
+
+	if(!vNewReleases.empty())
 	{
+		m_vReleases = std::move(vNewReleases);
+		++m_ReleasesRevision;
+		if(m_SelectedRelease >= (int)m_vReleases.size())
+			m_SelectedRelease = 0;
+	}
+
+	m_FetchedTClientInfo = true;
+	if(m_UpdateState == UPDATE_STATE_CHECKING || m_UpdateState == UPDATE_STATE_FAIL)
+		m_UpdateState = UPDATE_STATE_IDLE;
+	RecomputeLatestUpdate();
+}
+
+void CTClient::RecomputeLatestUpdate()
+{
+	if(m_UpdateState == UPDATE_STATE_DOWNLOADING ||
+		m_UpdateState == UPDATE_STATE_NEED_RESTART ||
+		m_UpdateState == UPDATE_STATE_CHECKING)
+	{
+		return;
+	}
+
+	const bool AllowPre = g_Config.m_AcUpdaterShowPrereleases != 0;
+	int aLocalVer[4];
+	ParseSemVerArray(ACLIENT_VERSION, aLocalVer);
+	const bool LocalVerValid = IsValidParsedVersion(aLocalVer);
+
+	int BestIndex = -1;
+	int aBestVer[4] = {-1, -1, -1, -1};
+	for(size_t i = 0; i < m_vReleases.size(); ++i)
+	{
+		const CAClientRelease &Rel = m_vReleases[i];
+		if(!AllowPre && Rel.m_IsPrerelease)
+			continue;
+		if(Rel.m_aDownloadUrl[0] == '\0')
+			continue;
+
+		if(!IsValidParsedVersion(Rel.m_aParsedVer))
+			continue;
+
+		if(BestIndex == -1 || IsVersionGreater(Rel.m_aParsedVer, aBestVer))
+		{
+			BestIndex = (int)i;
+			std::copy(Rel.m_aParsedVer, Rel.m_aParsedVer + 4, aBestVer);
+		}
+	}
+
+	if(BestIndex >= 0 && (!LocalVerValid || IsVersionGreater(aBestVer, aLocalVer)))
+	{
+		const CAClientRelease &BestRel = m_vReleases[BestIndex];
+		str_copy(m_aDownloadUrl, BestRel.m_aDownloadUrl, sizeof(m_aDownloadUrl));
+		str_copy(m_aLatestVersion, BestRel.m_aTag, sizeof(m_aLatestVersion));
+		str_copy(m_aLatestSha256, BestRel.m_aDownloadSha256, sizeof(m_aLatestSha256));
+		m_LatestSize = BestRel.m_DownloadSize;
+		str_copy(m_aVersionStr, BestRel.m_aTag, sizeof(m_aVersionStr));
+		m_UpdateState = UPDATE_STATE_AVAILABLE;
+		str_format(m_aUpdateStatus, sizeof(m_aUpdateStatus), "Nueva version disponible: %s", BestRel.m_aTag);
+	}
+	else
+	{
+		m_aDownloadUrl[0] = '\0';
+		m_aLatestSha256[0] = '\0';
+		m_LatestSize = 0;
 		m_aVersionStr[0] = '0';
 		m_aVersionStr[1] = '\0';
 		str_copy(m_aLatestVersion, ACLIENT_VERSION, sizeof(m_aLatestVersion));
 		m_UpdateState = UPDATE_STATE_IDLE;
 		str_copy(m_aUpdateStatus, "Cliente al dia", sizeof(m_aUpdateStatus));
-		m_FetchedTClientInfo = true;
 	}
-
-	if(!vNewReleases.empty())
-	{
-		m_vReleases = std::move(vNewReleases);
-		if(m_SelectedRelease >= (int)m_vReleases.size())
-			m_SelectedRelease = 0;
-	}
-
-	json_value_free(pJson);
 }
 
-void CTClient::InitiateUpdate()
+bool CTClient::StartDownloadUrl(const char *pUrl, const char *pVersionTag, const char *pExpectedSha256, int64_t ExpectedSize)
 {
-	if(m_aDownloadUrl[0] == '\0')
-		return;
+	if(!pUrl || pUrl[0] == '\0')
+		return false;
 
 	if(m_pDownloadTask && !m_pDownloadTask->Done())
-		return;
+		return false;
+
+	str_copy(m_aDownloadUrl, pUrl, sizeof(m_aDownloadUrl));
+	str_copy(m_aDownloadingVersion, pVersionTag ? pVersionTag : "", sizeof(m_aDownloadingVersion));
+	str_copy(m_aDownloadingSha256, pExpectedSha256 ? pExpectedSha256 : "", sizeof(m_aDownloadingSha256));
+	m_DownloadingExpectedSize = ExpectedSize > 0 ? ExpectedSize : 0;
+	m_DownloadHashVerified = false;
 
 	m_pDownloadTask = HttpGet(m_aDownloadUrl);
 	m_pDownloadTask->Timeout(CTimeout{60000, 0, 500, 20});
+	m_pDownloadTask->SkipByFileTime(false);
 	m_pDownloadTask->IpResolve(IPRESOLVE::V4);
 	m_pDownloadTask->Header("User-Agent: AClient");
+	if(m_aDownloadingSha256[0] != '\0')
+	{
+		SHA256_DIGEST ExpectedDigest;
+		if(sha256_from_str(&ExpectedDigest, m_aDownloadingSha256) == 0)
+			m_pDownloadTask->ExpectSha256(ExpectedDigest);
+	}
 	m_pDownloadTask->WriteToFile(Storage(), "update/DDNet_new.exe", -2);
 	Http()->Run(m_pDownloadTask);
 
 	m_UpdateState = UPDATE_STATE_DOWNLOADING;
 	m_UpdatePercent = 0;
-	str_copy(m_aUpdateStatus, "Descargando actualizacion...", sizeof(m_aUpdateStatus));
+	if(m_aDownloadingVersion[0] != '\0')
+		str_format(m_aUpdateStatus, sizeof(m_aUpdateStatus), "Descargando %s...", m_aDownloadingVersion);
+	else
+		str_copy(m_aUpdateStatus, "Descargando actualizacion...", sizeof(m_aUpdateStatus));
+	return true;
+}
+
+void CTClient::InitiateUpdate()
+{
+	StartDownloadUrl(m_aDownloadUrl, m_aLatestVersion, m_aLatestSha256, m_LatestSize);
+}
+
+bool CTClient::InitiateVersionDownload(int ReleaseIndex)
+{
+	if(ReleaseIndex < 0 || ReleaseIndex >= (int)m_vReleases.size())
+		return false;
+
+	const CAClientRelease &Rel = m_vReleases[ReleaseIndex];
+	if(Rel.m_aDownloadUrl[0] == '\0')
+		return false;
+
+	return StartDownloadUrl(Rel.m_aDownloadUrl, Rel.m_aTag, Rel.m_aDownloadSha256, Rel.m_DownloadSize);
 }
 
 bool CTClient::ReplaceExecutable()
@@ -1374,12 +1506,49 @@ bool CTClient::ReplaceExecutable()
 		return false;
 	}
 	const int64_t FileSize = io_length(CheckFile);
+	unsigned char aMagic[2] = {0, 0};
+	const unsigned MagicBytes = io_read(CheckFile, aMagic, sizeof(aMagic));
 	io_close(CheckFile);
 
 	if(FileSize < 1024 * 1024)
 	{
 		log_error("updater", "Downloaded file is too small (%ld bytes)", FileSize);
+		Storage()->RemoveFile("update/DDNet_new.exe", -2);
+		str_copy(m_aUpdateStatus, "Error: ejecutable descargado invalido.", sizeof(m_aUpdateStatus));
 		return false;
+	}
+
+	if(MagicBytes != 2 || aMagic[0] != 'M' || aMagic[1] != 'Z')
+	{
+		log_error("updater", "Downloaded file is missing Windows PE (MZ) signature");
+		Storage()->RemoveFile("update/DDNet_new.exe", -2);
+		str_copy(m_aUpdateStatus, "Error: el archivo descargado no es un .exe valido.", sizeof(m_aUpdateStatus));
+		return false;
+	}
+
+	if(m_DownloadingExpectedSize > 0 && FileSize != m_DownloadingExpectedSize)
+	{
+		log_error("updater", "Downloaded file size mismatch (got %ld, expected %ld)", (long)FileSize, (long)m_DownloadingExpectedSize);
+		Storage()->RemoveFile("update/DDNet_new.exe", -2);
+		str_copy(m_aUpdateStatus, "Error: tamano de archivo descargado no coincide.", sizeof(m_aUpdateStatus));
+		return false;
+	}
+
+	if(m_aDownloadingSha256[0] != '\0')
+	{
+		SHA256_DIGEST ExpectedDigest;
+		SHA256_DIGEST ActualDigest;
+		if(sha256_from_str(&ExpectedDigest, m_aDownloadingSha256) != 0 ||
+			!Storage()->CalculateHashes("update/DDNet_new.exe", -2, &ActualDigest) ||
+			ActualDigest != ExpectedDigest)
+		{
+			log_error("updater", "Downloaded executable failed SHA-256 verification");
+			Storage()->RemoveFile("update/DDNet_new.exe", -2);
+			str_copy(m_aUpdateStatus, "Error: verificacion SHA-256 fallida.", sizeof(m_aUpdateStatus));
+			return false;
+		}
+		m_DownloadHashVerified = true;
+		log_info("updater", "SHA-256 verified OK for %s", m_aDownloadingVersion[0] != '\0' ? m_aDownloadingVersion : "DDNet.exe");
 	}
 
 	bool Success = true;
@@ -1403,7 +1572,7 @@ bool CTClient::ReplaceExecutable()
 		return false;
 	}
 
-	log_info("updater", "Executable successfully updated to version %s", m_aLatestVersion);
+	log_info("updater", "Executable successfully updated to version %s", m_aDownloadingVersion[0] != '\0' ? m_aDownloadingVersion : m_aLatestVersion);
 	return true;
 }
 

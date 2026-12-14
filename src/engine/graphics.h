@@ -291,6 +291,7 @@ public:
 	}
 	vec2 ActiveViewportSize() const { return (m_ActiveViewportWidth > 0 && m_ActiveViewportHeight > 0) ? vec2(m_ActiveViewportWidth, m_ActiveViewportHeight) : ScreenSize(); }
 	float ScreenHiDPIScale() const { return m_ScreenHiDPIScale; }
+	int ScreenRefreshRate() const { return m_ScreenRefreshRate; }
 	int WindowWidth() const { return m_ScreenWidth / m_ScreenHiDPIScale; }
 	int WindowHeight() const { return m_ScreenHeight / m_ScreenHiDPIScale; }
 
@@ -703,6 +704,7 @@ public:
 
 	virtual int WindowActive() = 0;
 	virtual int WindowOpen() = 0;
+	virtual int WindowMinimized() = 0;
 };
 
 extern IEngineGraphics *CreateEngineGraphicsThreaded();

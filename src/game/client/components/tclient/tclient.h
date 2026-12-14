@@ -17,8 +17,14 @@ struct CAClientRelease
 	char m_aTag[32] = "";
 	char m_aName[128] = "";
 	char m_aPublishedAt[32] = "";
+	char m_aDownloadUrl[512] = "";
+	char m_aDownloadSha256[65] = "";
+	int64_t m_DownloadSize = 0;
+	char m_aZipDownloadUrl[512] = "";
+	char m_aHtmlUrl[256] = "";
 	std::string m_Body;
 	bool m_IsPrerelease = false;
+	int m_aParsedVer[4] = {-1, -1, -1, -1};
 };
 
 class CTClient : public CComponent
@@ -79,6 +85,12 @@ public:
 
 	EUpdateState m_UpdateState = UPDATE_STATE_IDLE;
 	char m_aLatestVersion[32] = "0";
+	char m_aLatestSha256[65] = "";
+	int64_t m_LatestSize = 0;
+	char m_aDownloadingVersion[32] = "";
+	char m_aDownloadingSha256[65] = "";
+	int64_t m_DownloadingExpectedSize = 0;
+	bool m_DownloadHashVerified = false;
 	char m_aDownloadUrl[512] = "";
 	char m_aUpdateStatus[128] = "";
 	int m_UpdatePercent = 0;
@@ -86,15 +98,20 @@ public:
 	void FetchTClientInfo(bool Force = false);
 	void FinishTClientInfo();
 	void ResetTClientInfoTask();
+	void RecomputeLatestUpdate();
 	bool NeedUpdate();
 
 	void InitiateUpdate();
+	bool InitiateVersionDownload(int ReleaseIndex);
 	bool ReplaceExecutable();
 
 	EUpdateState GetUpdateState() const { return m_UpdateState; }
 	int GetUpdatePercent() const { return m_UpdatePercent; }
+	bool IsLastDownloadHashVerified() const { return m_DownloadHashVerified; }
 	const char *GetLatestVersion() const { return m_aLatestVersion; }
+	const char *GetDownloadingVersion() const { return m_aDownloadingVersion; }
 	const char *GetUpdateStatus() const { return m_aUpdateStatus; }
+	static bool IsSameVersionTag(const char *pTag, const char *pVersion);
 
 	void RenderMiniVoteHud();
 	void RenderCenterLines();
@@ -107,7 +124,9 @@ public:
 
 	std::vector<CAClientRelease> m_vReleases;
 	int m_SelectedRelease = 0;
+	uint32_t m_ReleasesRevision = 1;
 	const std::vector<CAClientRelease> &GetReleases() const { return m_vReleases; }
+	uint32_t GetReleasesRevision() const { return m_ReleasesRevision; }
 	int GetSelectedRelease() const { return m_SelectedRelease; }
 	void SetSelectedRelease(int Index)
 	{
@@ -116,6 +135,9 @@ public:
 	}
 
 	Regex m_RegexChatIgnore;
+
+private:
+	bool StartDownloadUrl(const char *pUrl, const char *pVersionTag, const char *pExpectedSha256 = nullptr, int64_t ExpectedSize = 0);
 };
 
 #endif

@@ -35,19 +35,8 @@ void CMenus::RenderSettings(CUIRect MainView)
 
 	// render background
 	CUIRect Button, TabBar, RestartBar;
-	MainView.VSplitRight(120.0f, &MainView, &TabBar);
-	MainView.Draw(ms_ColorTabbarActive, IGraphics::CORNER_B, 10.0f);
-	MainView.Margin(20.0f, &MainView);
-
-	const bool NeedRestart = m_NeedRestartGraphics || m_NeedRestartSound || m_NeedRestartUpdate;
-	if(NeedRestart)
-	{
-		MainView.HSplitBottom(20.0f, &MainView, &RestartBar);
-		MainView.HSplitBottom(10.0f, &MainView, nullptr);
-	}
-
-	TabBar.HSplitTop(50.0f, &Button, &TabBar);
-	Button.Draw(ms_ColorTabbarActive, IGraphics::CORNER_BR, 10.0f);
+	const bool Structured = IsStructuredUi();
+	MainView.VSplitRight(Structured ? 134.0f : 120.0f, &MainView, &TabBar);
 
 	const char *apTabs[SETTINGS_LENGTH] = {
 
@@ -66,12 +55,87 @@ void CMenus::RenderSettings(CUIRect MainView)
 		Localize("Credits")};
 	static CButtonContainer s_aTabButtons[SETTINGS_LENGTH];
 
-	for(int i = 0; i < SETTINGS_LENGTH; i++)
+	if(Structured)
 	{
-		TabBar.HSplitTop(10.0f, nullptr, &TabBar);
-		TabBar.HSplitTop(26.0f, &Button, &TabBar);
-		if(DoButton_MenuTab(&s_aTabButtons[i], apTabs[i], g_Config.m_UiSettingsPage == i, &Button, IGraphics::CORNER_R, &m_aAnimatorsSettingsTab[i]))
-			g_Config.m_UiSettingsPage = i;
+		const auto Theme = GetActiveTheme();
+		MainView.Draw(Theme.m_Border, IGraphics::CORNER_BL, 10.0f);
+		CUIRect InnerMain = MainView;
+		InnerMain.Margin(1.0f, &InnerMain);
+		InnerMain.w += 1.0f;
+		InnerMain.Draw(ms_ColorTabbarActive, IGraphics::CORNER_BL, 9.0f);
+		MainView.Margin(20.0f, &MainView);
+
+		TabBar.Draw(Theme.m_Border, IGraphics::CORNER_BR, 10.0f);
+		CUIRect InnerRail = TabBar;
+		InnerRail.HSplitTop(1.0f, nullptr, &InnerRail);
+		InnerRail.HSplitBottom(1.0f, &InnerRail, nullptr);
+		InnerRail.VSplitRight(1.0f, &InnerRail, nullptr);
+		InnerRail.Draw(Theme.m_RailBg, IGraphics::CORNER_BR, 9.0f);
+
+		CUIRect RailDivider;
+		TabBar.VSplitLeft(1.0f, &RailDivider, nullptr);
+		RailDivider.Draw(Theme.m_Border, IGraphics::CORNER_NONE, 0.0f);
+
+		TabBar.Margin(6.0f, &TabBar);
+		const float RowGap = 2.0f;
+		const float TabHeight = std::min(26.0f, (TabBar.h - RowGap * (SETTINGS_LENGTH - 1)) / (float)SETTINGS_LENGTH);
+		for(int i = 0; i < SETTINGS_LENGTH; i++)
+		{
+			if(i > 0)
+				TabBar.HSplitTop(RowGap, nullptr, &TabBar);
+			TabBar.HSplitTop(TabHeight, &Button, &TabBar);
+			const bool Active = (g_Config.m_UiSettingsPage == i);
+			const bool Hovered = (Ui()->HotItem() == &s_aTabButtons[i]);
+			if(Active)
+			{
+				const ColorRGBA ActiveBorder = IsOledUi() ? Theme.m_Border : Theme.m_Accent.WithAlpha(Theme.m_IsLight ? 0.45f : 0.30f);
+				Button.Draw(ActiveBorder, IGraphics::CORNER_ALL, 6.0f);
+				CUIRect InnerBtn;
+				Button.Margin(1.0f, &InnerBtn);
+				InnerBtn.Draw(Theme.m_IsLight ? Theme.m_ButtonHover : (IsOledUi() ? ColorRGBA(0.11f, 0.11f, 0.14f, 0.96f) : Theme.m_ButtonHover.WithAlpha(0.72f)), IGraphics::CORNER_ALL, 5.0f);
+				CUIRect Indicator;
+				InnerBtn.VSplitLeft(3.5f, nullptr, &Indicator);
+				Indicator.VSplitLeft(2.5f, &Indicator, nullptr);
+				const float PillVMargin = std::clamp(Indicator.h * 0.24f, 4.0f, 7.0f);
+				Indicator.HMargin(PillVMargin, &Indicator);
+				Indicator.Draw(Theme.m_Accent, IGraphics::CORNER_ALL, 1.25f);
+			}
+			else if(Hovered)
+			{
+				Button.Draw(Theme.m_ButtonHover.WithAlpha(Theme.m_IsLight ? 0.95f : 0.45f), IGraphics::CORNER_ALL, 6.0f);
+			}
+
+			CUIRect LabelRect = Button;
+			LabelRect.VSplitLeft(13.0f, nullptr, &LabelRect);
+			TextRender()->TextColor((Active || Hovered) ? Theme.m_TextPrimary : Theme.m_TextMuted);
+			Ui()->DoLabel(&LabelRect, apTabs[i], TabHeight * CUi::ms_FontmodHeight * 0.85f, TEXTALIGN_ML);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+			if(Ui()->DoButtonLogic(&s_aTabButtons[i], Active, &Button, BUTTONFLAG_LEFT))
+				g_Config.m_UiSettingsPage = i;
+		}
+	}
+	else
+	{
+		MainView.Draw(ms_ColorTabbarActive, IGraphics::CORNER_B, 10.0f);
+		MainView.Margin(20.0f, &MainView);
+
+		TabBar.HSplitTop(50.0f, &Button, &TabBar);
+		Button.Draw(ms_ColorTabbarActive, IGraphics::CORNER_BR, 10.0f);
+
+		for(int i = 0; i < SETTINGS_LENGTH; i++)
+		{
+			TabBar.HSplitTop(10.0f, nullptr, &TabBar);
+			TabBar.HSplitTop(26.0f, &Button, &TabBar);
+			if(DoButton_MenuTab(&s_aTabButtons[i], apTabs[i], g_Config.m_UiSettingsPage == i, &Button, IGraphics::CORNER_R, &m_aAnimatorsSettingsTab[i]))
+				g_Config.m_UiSettingsPage = i;
+		}
+	}
+
+	const bool NeedRestart = m_NeedRestartGraphics || m_NeedRestartSound || m_NeedRestartUpdate;
+	if(NeedRestart)
+	{
+		MainView.HSplitBottom(20.0f, &MainView, &RestartBar);
+		MainView.HSplitBottom(10.0f, &MainView, nullptr);
 	}
 
 	// AClient: leaving the assets page while picking an asset returns to the editor

@@ -1549,6 +1549,11 @@ int CGraphicsBackend_SDL_GL::WindowOpen()
 	return m_pWindow && SDL_GetWindowFlags(m_pWindow) & SDL_WINDOW_SHOWN;
 }
 
+int CGraphicsBackend_SDL_GL::WindowMinimized()
+{
+	return m_pWindow && (SDL_GetWindowFlags(m_pWindow) & SDL_WINDOW_MINIMIZED) != 0;
+}
+
 void CGraphicsBackend_SDL_GL::SetWindowGrab(bool Grab)
 {
 	// Works around https://github.com/libsdl-org/sdl2-compat/issues/578.

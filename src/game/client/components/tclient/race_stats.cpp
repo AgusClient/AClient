@@ -129,6 +129,139 @@ void CRaceStats::OnReset()
 	m_SoleSurvivorCID = -1;
 }
 
+void CRaceStats::SyncCustomFilterFromConfig()
+{
+	if(str_comp(m_aCachedFilterRaw, g_Config.m_AcMiniStatboardFilterNames) == 0)
+		return;
+
+	str_copy(m_aCachedFilterRaw, g_Config.m_AcMiniStatboardFilterNames, sizeof(m_aCachedFilterRaw));
+	m_NumFilterNames = 0;
+
+	const char *pCur = m_aCachedFilterRaw;
+	while(*pCur != '\0' && m_NumFilterNames < MAX_CLIENTS)
+	{
+		while(*pCur == ';' || *pCur == ' ' || *pCur == '\t')
+			++pCur;
+		if(*pCur == '\0')
+			break;
+
+		const char *pEnd = pCur;
+		while(*pEnd != '\0' && *pEnd != ';')
+			++pEnd;
+
+		int Len = (int)(pEnd - pCur);
+		while(Len > 0 && (pCur[Len - 1] == ' ' || pCur[Len - 1] == '\t'))
+			--Len;
+
+		if(Len > 0)
+		{
+			char aToken[MAX_NAME_LENGTH];
+			const int CopyLen = std::min(Len, (int)sizeof(aToken) - 1);
+			std::memcpy(aToken, pCur, CopyLen);
+			aToken[CopyLen] = '\0';
+
+			bool Duplicate = false;
+			for(int i = 0; i < m_NumFilterNames; ++i)
+			{
+				if(str_comp_nocase(m_aaFilterNames[i], aToken) == 0)
+				{
+					Duplicate = true;
+					break;
+				}
+			}
+			if(!Duplicate)
+			{
+				str_copy(m_aaFilterNames[m_NumFilterNames], aToken, sizeof(m_aaFilterNames[m_NumFilterNames]));
+				++m_NumFilterNames;
+			}
+		}
+
+		pCur = (*pEnd == ';') ? (pEnd + 1) : pEnd;
+	}
+
+	++m_FilterVersion;
+	m_StatsDirty = true;
+}
+
+void CRaceStats::WriteCustomFilterToConfig()
+{
+	char aBuf[512];
+	aBuf[0] = '\0';
+	for(int i = 0; i < m_NumFilterNames; ++i)
+	{
+		if(i > 0)
+			str_append(aBuf, ";", sizeof(aBuf));
+		str_append(aBuf, m_aaFilterNames[i], sizeof(aBuf));
+	}
+	str_copy(g_Config.m_AcMiniStatboardFilterNames, aBuf, sizeof(g_Config.m_AcMiniStatboardFilterNames));
+	str_copy(m_aCachedFilterRaw, aBuf, sizeof(m_aCachedFilterRaw));
+	++m_FilterVersion;
+	m_StatsDirty = true;
+}
+
+bool CRaceStats::IsPlayerInCustomFilter(const char *pName) const
+{
+	if(!pName || pName[0] == '\0')
+		return false;
+	for(int i = 0; i < m_NumFilterNames; ++i)
+	{
+		if(str_comp_nocase(m_aaFilterNames[i], pName) == 0)
+			return true;
+	}
+	return false;
+}
+
+void CRaceStats::TogglePlayerInCustomFilter(const char *pName)
+{
+	if(!pName || pName[0] == '\0')
+		return;
+	SyncCustomFilterFromConfig();
+
+	for(int i = 0; i < m_NumFilterNames; ++i)
+	{
+		if(str_comp_nocase(m_aaFilterNames[i], pName) == 0)
+		{
+			for(int j = i; j + 1 < m_NumFilterNames; ++j)
+				str_copy(m_aaFilterNames[j], m_aaFilterNames[j + 1], sizeof(m_aaFilterNames[j]));
+			--m_NumFilterNames;
+			WriteCustomFilterToConfig();
+			return;
+		}
+	}
+
+	if(m_NumFilterNames < MAX_CLIENTS)
+	{
+		str_copy(m_aaFilterNames[m_NumFilterNames], pName, sizeof(m_aaFilterNames[m_NumFilterNames]));
+		++m_NumFilterNames;
+		WriteCustomFilterToConfig();
+	}
+}
+
+void CRaceStats::AddPlayerToCustomFilter(const char *pName)
+{
+	if(!pName || pName[0] == '\0')
+		return;
+	SyncCustomFilterFromConfig();
+	if(IsPlayerInCustomFilter(pName) || m_NumFilterNames >= MAX_CLIENTS)
+		return;
+	str_copy(m_aaFilterNames[m_NumFilterNames], pName, sizeof(m_aaFilterNames[m_NumFilterNames]));
+	++m_NumFilterNames;
+	WriteCustomFilterToConfig();
+}
+
+void CRaceStats::ClearCustomFilter()
+{
+	m_NumFilterNames = 0;
+	WriteCustomFilterToConfig();
+}
+
+const char *CRaceStats::GetCustomFilterName(int Index) const
+{
+	if(Index < 0 || Index >= m_NumFilterNames)
+		return "";
+	return m_aaFilterNames[Index];
+}
+
 bool CRaceStats::ShouldCalculate() const
 {
 	bool OverlayVisible = (g_Config.m_AcMiniStatboard != 0 || m_Active);
@@ -889,6 +1022,8 @@ void CRaceStats::UpdateMiniStatboardCache()
 		return;
 	}
 
+	SyncCustomFilterFromConfig();
+
 	int LocalTeam = GameClient()->m_Teams.Team(LocalClientId);
 
 	m_CacheValid = true;
@@ -900,6 +1035,8 @@ void CRaceStats::UpdateMiniStatboardCache()
 	m_LastCacheShowTees = g_Config.m_AcMiniStatboardShowTees;
 	m_LastCacheTeam = LocalTeam;
 	m_LastCacheLocalClientId = LocalClientId;
+	m_LastCacheCustomFilter = g_Config.m_AcMiniStatboardCustomFilter;
+	m_LastCacheFilterVersion = m_FilterVersion;
 
 	m_vCachedRows.clear();
 	m_CachedDisplayCount = 0;
@@ -925,8 +1062,15 @@ void CRaceStats::UpdateMiniStatboardCache()
 	{
 		if(i == LocalClientId || !GameClient()->m_Snap.m_apPlayerInfos[i])
 			continue;
-		if(LocalTeam > 0 && GameClient()->m_Teams.Team(i) != LocalTeam)
+		if(g_Config.m_AcMiniStatboardCustomFilter != 0)
+		{
+			if(!IsPlayerInCustomFilter(GameClient()->m_aClients[i].m_aName))
+				continue;
+		}
+		else if(LocalTeam > 0 && GameClient()->m_Teams.Team(i) != LocalTeam)
+		{
 			continue;
+		}
 		aPlayers[NumPlayers++] = {i, false, 0};
 	}
 
@@ -972,7 +1116,7 @@ void CRaceStats::UpdateMiniStatboardCache()
 	float Padding = 3.5f * Scale;
 
 	int TotalTeamPlayers = NumPlayers;
-	int MaxPlayers = std::clamp((int)g_Config.m_AcMiniStatboardMaxPlayers, 0, (int)MAX_CLIENTS);
+	int MaxPlayers = (g_Config.m_AcMiniStatboardCustomFilter != 0) ? (int)MAX_CLIENTS : std::clamp((int)g_Config.m_AcMiniStatboardMaxPlayers, 0, (int)MAX_CLIENTS);
 	int DisplayCount = std::min(TotalTeamPlayers, MaxPlayers);
 	bool HasMore = TotalTeamPlayers > DisplayCount;
 
@@ -1146,6 +1290,8 @@ void CRaceStats::RenderMiniStatboard()
 	float Height = 300.0f;
 	Graphics()->MapScreenToSize(Width, Height);
 
+	SyncCustomFilterFromConfig();
+
 	int CurrentTick = Client()->GameTick(g_Config.m_ClDummy);
 	int LocalTeam = GameClient()->m_Teams.Team(LocalClientId);
 
@@ -1157,6 +1303,8 @@ void CRaceStats::RenderMiniStatboard()
 	                  (g_Config.m_AcMiniStatboardScale != m_LastCacheScale) ||
 	                  (g_Config.m_AcMiniStatboardMaxPlayers != m_LastCacheMaxPlayers) ||
 	                  (g_Config.m_AcMiniStatboardShowTees != m_LastCacheShowTees) ||
+	                  (g_Config.m_AcMiniStatboardCustomFilter != m_LastCacheCustomFilter) ||
+	                  (m_FilterVersion != m_LastCacheFilterVersion) ||
 	                  (LocalTeam != m_LastCacheTeam) ||
 	                  (LocalClientId != m_LastCacheLocalClientId);
 

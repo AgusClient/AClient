@@ -96,13 +96,202 @@ static void DiscordPriorityWorker(void *pUser)
 	EnforceDiscordNormalPriority(time_get());
 	gs_DiscordScanRunning.store(false, std::memory_order_release);
 }
+
+using FNtQueryTimerResolution = LONG(WINAPI *)(ULONG *MinimumResolution, ULONG *MaximumResolution, ULONG *CurrentResolution);
+using FNtSetTimerResolution = LONG(WINAPI *)(ULONG DesiredResolution, BOOLEAN SetResolution, ULONG *CurrentResolution);
+using FSetProcessInformation = BOOL(WINAPI *)(HANDLE hProcess, INT ProcessInformationClass, LPVOID ProcessInformation, DWORD ProcessInformationSize);
+
+struct SAcPowerThrottlingState
+{
+	ULONG Version;
+	ULONG ControlMask;
+	ULONG StateMask;
+};
+
+constexpr ULONG AC_POWER_THROTTLING_CURRENT_VERSION = 1;
+constexpr ULONG AC_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION = 0x4;
+constexpr INT AC_PROCESS_POWER_THROTTLING_CLASS = 4;
+
+static FNtQueryTimerResolution gs_pNtQueryTimerResolution = nullptr;
+static FNtSetTimerResolution gs_pNtSetTimerResolution = nullptr;
+static FSetProcessInformation gs_pSetProcessInformation = nullptr;
+
+static void SetProcessIgnoreTimerThrottling(bool DisableThrottling)
+{
+	if(gs_pSetProcessInformation == nullptr)
+		return;
+
+	SAcPowerThrottlingState State{};
+	State.Version = AC_POWER_THROTTLING_CURRENT_VERSION;
+	if(DisableThrottling)
+	{
+		// Explicitly opt out of Windows 11 timer resolution throttling while active.
+		State.ControlMask = AC_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+		State.StateMask = 0;
+	}
+	else
+	{
+		// Restore OS default power throttling management.
+		State.ControlMask = 0;
+		State.StateMask = 0;
+	}
+	gs_pSetProcessInformation(GetCurrentProcess(), AC_PROCESS_POWER_THROTTLING_CLASS, &State, sizeof(State));
+}
+
+void CAcOptimizer::InitTimerResolution()
+{
+	m_LastTimerMode = 0;
+	m_TimerApiLoaded = false;
+	m_TimerActive = false;
+	m_TimerMin100ns = 0;
+	m_TimerMax100ns = 0;
+	m_TimerCur100ns = 0;
+	m_AppliedTimer100ns = 0;
+	m_LastTimerQueryTime = 0;
+
+	HMODULE hNtDll = GetModuleHandleW(L"ntdll.dll");
+	if(hNtDll != nullptr)
+	{
+		gs_pNtQueryTimerResolution = reinterpret_cast<FNtQueryTimerResolution>(GetProcAddress(hNtDll, "NtQueryTimerResolution"));
+		gs_pNtSetTimerResolution = reinterpret_cast<FNtSetTimerResolution>(GetProcAddress(hNtDll, "NtSetTimerResolution"));
+	}
+
+	HMODULE hKernel32 = GetModuleHandleW(L"kernel32.dll");
+	if(hKernel32 != nullptr)
+	{
+		gs_pSetProcessInformation = reinterpret_cast<FSetProcessInformation>(GetProcAddress(hKernel32, "SetProcessInformation"));
+	}
+
+	if(gs_pNtQueryTimerResolution != nullptr && gs_pNtSetTimerResolution != nullptr)
+	{
+		m_TimerApiLoaded = true;
+		ULONG MinRes = 0;
+		ULONG MaxRes = 0;
+		ULONG CurRes = 0;
+		if(gs_pNtQueryTimerResolution(&MinRes, &MaxRes, &CurRes) >= 0)
+		{
+			m_TimerMin100ns = MinRes;
+			m_TimerMax100ns = MaxRes;
+			m_TimerCur100ns = CurRes;
+			m_LastTimerQueryTime = time_get();
+		}
+	}
+}
+
+void CAcOptimizer::ApplyTimerResolution(int Mode)
+{
+	Mode = std::clamp(Mode, 0, 2);
+	m_LastTimerMode = Mode;
+
+	if(!m_TimerApiLoaded)
+		return;
+
+	if(Mode == 0)
+	{
+		if(m_TimerActive)
+		{
+			ULONG CurRes = 0;
+			gs_pNtSetTimerResolution(m_AppliedTimer100ns, FALSE, &CurRes);
+			SetProcessIgnoreTimerThrottling(false);
+			m_TimerActive = false;
+			m_AppliedTimer100ns = 0;
+		}
+		ULONG MinRes = 0;
+		ULONG MaxRes = 0;
+		ULONG CurRes = 0;
+		if(gs_pNtQueryTimerResolution(&MinRes, &MaxRes, &CurRes) >= 0)
+		{
+			m_TimerMin100ns = MinRes;
+			m_TimerMax100ns = MaxRes;
+			m_TimerCur100ns = CurRes;
+		}
+		m_LastTimerQueryTime = time_get();
+		return;
+	}
+
+	ULONG Desired100ns = 5000UL;
+	if(Mode == 1)
+	{
+		Desired100ns = 10000UL;
+		if(m_TimerMax100ns > 0 && m_TimerMin100ns >= m_TimerMax100ns)
+			Desired100ns = std::clamp(Desired100ns, static_cast<ULONG>(m_TimerMax100ns), static_cast<ULONG>(m_TimerMin100ns));
+	}
+	else
+	{
+		Desired100ns = (m_TimerMax100ns > 0) ? m_TimerMax100ns : 5000UL;
+	}
+
+	SetProcessIgnoreTimerThrottling(true);
+	ULONG CurRes = 0;
+	if(gs_pNtSetTimerResolution(Desired100ns, TRUE, &CurRes) >= 0)
+	{
+		m_TimerActive = true;
+		m_AppliedTimer100ns = Desired100ns;
+		m_TimerCur100ns = CurRes;
+		m_LastTimerQueryTime = time_get();
+	}
+}
+
+void CAcOptimizer::ShutdownTimerResolution()
+{
+	if(m_TimerActive && m_TimerApiLoaded && gs_pNtSetTimerResolution != nullptr)
+	{
+		ULONG CurRes = 0;
+		gs_pNtSetTimerResolution(m_AppliedTimer100ns, FALSE, &CurRes);
+		SetProcessIgnoreTimerThrottling(false);
+	}
+	m_TimerActive = false;
+	m_AppliedTimer100ns = 0;
+	m_LastTimerMode = 0;
+}
+
+void CAcOptimizer::RefreshTimerStatusIfNeeded()
+{
+	if(!m_TimerApiLoaded || gs_pNtQueryTimerResolution == nullptr)
+		return;
+
+	const int64_t Now = time_get();
+	if(Now - m_LastTimerQueryTime < time_freq())
+		return;
+
+	m_LastTimerQueryTime = Now;
+	ULONG MinRes = 0;
+	ULONG MaxRes = 0;
+	ULONG CurRes = 0;
+	if(gs_pNtQueryTimerResolution(&MinRes, &MaxRes, &CurRes) >= 0)
+	{
+		m_TimerMin100ns = MinRes;
+		m_TimerMax100ns = MaxRes;
+		m_TimerCur100ns = CurRes;
+	}
+}
+#else
+void CAcOptimizer::InitTimerResolution() {}
+void CAcOptimizer::ApplyTimerResolution(int Mode)
+{
+	(void)Mode;
+}
+void CAcOptimizer::ShutdownTimerResolution() {}
+void CAcOptimizer::RefreshTimerStatusIfNeeded() {}
 #endif
+
+CAcOptimizer::~CAcOptimizer()
+{
+	ShutdownTimerResolution();
+}
 
 void CAcOptimizer::OnInit()
 {
 	m_LastHighPriority = false;
 	m_LastDiscordNormalPriority = false;
 	m_LastDiscordPriorityCheck = 0;
+	InitTimerResolution();
+	ApplyTimerResolution(g_Config.m_AcTimerResolution);
+}
+
+void CAcOptimizer::OnShutdown()
+{
+	ShutdownTimerResolution();
 }
 
 void CAcOptimizer::OnConsoleInit()
@@ -118,6 +307,10 @@ void CAcOptimizer::ConToggleOptimizer(IConsole::IResult *pResult, void *pUserDat
 void CAcOptimizer::OnRender()
 {
 #if defined(CONF_FAMILY_WINDOWS)
+	const int TimerMode = g_Config.m_AcTimerResolution;
+	if(TimerMode != m_LastTimerMode)
+		ApplyTimerResolution(TimerMode);
+
 	const bool HighPrio = (g_Config.m_AcOptimizer && g_Config.m_AcOptimizerHighPriority);
 	if(HighPrio != m_LastHighPriority)
 	{

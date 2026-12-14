@@ -3493,11 +3493,47 @@ void CClient::Run()
 
 			bool AsyncRenderOld = g_Config.m_GfxAsyncRenderOld;
 
+			bool MenuPacingActive = g_Config.m_AcMenuPacing != 0 &&
+						State() == IClient::STATE_OFFLINE &&
+						!g_Config.m_ClEditor &&
+						!m_BenchmarkFile;
+#if defined(CONF_VIDEORECORDER)
+			if(IVideo::Current())
+				MenuPacingActive = false;
+#endif
+
+			int MenuRate = 0;
+			bool MenuMinimized = false;
+			if(MenuPacingActive)
+			{
+				if(m_pGraphics->WindowMinimized() && !g_Config.m_GfxBackgroundRender)
+				{
+					MenuMinimized = true;
+					IsRenderActive = false;
+					Inactive = true;
+				}
+				else if(!m_pGraphics->WindowActive())
+				{
+					MenuRate = 30;
+					Inactive = true;
+				}
+				else
+				{
+					int MonitorHz = m_pGraphics->ScreenRefreshRate();
+					if(MonitorHz <= 0)
+						MonitorHz = g_Config.m_GfxScreenRefreshRate;
+					MenuRate = std::clamp(MonitorHz > 0 ? MonitorHz : 60, 30, 500);
+				}
+			}
+
 			// Update at cl_refresh_rate, or at cl_refresh_rate_inactive while the window is inactive.
-			Inactive = g_Config.m_ClRefreshRateInactive && !m_pGraphics->WindowActive();
-			const int RefreshRate = Inactive ? g_Config.m_ClRefreshRateInactive : g_Config.m_ClRefreshRate;
-			bool UpdateDue = true;
-			if(RefreshRate)
+			Inactive = Inactive || (g_Config.m_ClRefreshRateInactive && !m_pGraphics->WindowActive());
+			int RefreshRate = (Inactive && !MenuPacingActive) ? g_Config.m_ClRefreshRateInactive : g_Config.m_ClRefreshRate;
+			if(MenuPacingActive && !MenuMinimized && MenuRate > 0 && (RefreshRate == 0 || RefreshRate > MenuRate))
+				RefreshRate = MenuRate;
+
+			bool UpdateDue = !MenuMinimized;
+			if(RefreshRate && !MenuMinimized)
 			{
 				UpdateDue = Now >= NextUpdateTime;
 				if(UpdateDue)
@@ -3556,7 +3592,9 @@ void CClient::Run()
 			// Wake up for the next update or frame, whichever comes first. While playing, also wake up for
 			// the next prediction tick to send its input without delay, unless the window is inactive or
 			// the loop is not rate limited at all.
-			if(RefreshRate)
+			if(MenuPacingActive && MenuMinimized)
+				WakeTime = std::min(WakeTime, Now + time_freq() / 4);
+			else if(RefreshRate)
 				WakeTime = NextUpdateTime;
 			if(IsRenderActive && GfxRefreshRate)
 				WakeTime = std::min(WakeTime, NextRenderTime);

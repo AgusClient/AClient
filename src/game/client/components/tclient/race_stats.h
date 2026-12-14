@@ -216,12 +216,29 @@ public:
 	int m_LastCacheShowTees = -1;
 	int m_LastCacheTeam = -1;
 	int m_LastCacheLocalClientId = -1;
+	int m_LastCacheCustomFilter = -1;
+	int m_LastCacheFilterVersion = -1;
 	bool m_CacheValid = false;
 	bool m_WasCalculating = false;
 	int m_SoleSurvivorCID = -1;
 
+	char m_aCachedFilterRaw[512] = "";
+	char m_aaFilterNames[MAX_CLIENTS][MAX_NAME_LENGTH] = {};
+	int m_NumFilterNames = 0;
+	int m_FilterVersion = 0;
+
+	void WriteCustomFilterToConfig();
+
 	bool ShouldCalculate() const;
 	void UpdateMiniStatboardCache();
+
+	void SyncCustomFilterFromConfig();
+	bool IsPlayerInCustomFilter(const char *pName) const;
+	void TogglePlayerInCustomFilter(const char *pName);
+	void AddPlayerToCustomFilter(const char *pName);
+	void ClearCustomFilter();
+	int GetCustomFilterCount() const { return m_NumFilterNames; }
+	const char *GetCustomFilterName(int Index) const;
 
 	void OnInit() override;
 	void OnReset() override;

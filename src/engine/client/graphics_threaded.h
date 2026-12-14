@@ -715,6 +715,7 @@ public:
 	virtual int GetWindowScreen() = 0;
 	virtual int WindowActive() = 0;
 	virtual int WindowOpen() = 0;
+	virtual int WindowMinimized() = 0;
 	virtual void SetWindowGrab(bool Grab) = 0;
 	// returns true, if the video mode changed
 	virtual bool ResizeWindow(int w, int h, int RefreshRate) = 0;
@@ -1242,6 +1243,7 @@ public:
 
 	int WindowActive() override;
 	int WindowOpen() override;
+	int WindowMinimized() override;
 
 	void SetWindowGrab(bool Grab) override;
 	void NotifyWindow() override;

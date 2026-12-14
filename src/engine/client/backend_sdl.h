@@ -261,6 +261,7 @@ public:
 	int GetWindowScreen() override;
 	int WindowActive() override;
 	int WindowOpen() override;
+	int WindowMinimized() override;
 	void SetWindowGrab(bool Grab) override;
 	bool ResizeWindow(int w, int h, int RefreshRate) override;
 	void GetViewportSize(int &w, int &h) override;

@@ -122,8 +122,40 @@ int CMenus::DoButton_Toggle(const void *pId, int Checked, const CUIRect *pRect, 
 	return Active ? Ui()->DoButtonLogic(pId, Checked, pRect, Flags) : 0;
 }
 
+bool CMenus::IsOledUi() const
+{
+	return g_Config.m_AcUiThemePreset == AcTheme::AC_THEME_OLED && !g_Config.m_AcThemeCustomEnabled;
+}
+
+bool CMenus::IsStructuredUi() const
+{
+	return AcTheme::IsStructuredPreset(g_Config.m_AcUiThemePreset);
+}
+
+float CMenus::OledAlpha() const
+{
+	return std::clamp(g_Config.m_AcOledUiAlpha, 60, 98) / 100.0f;
+}
+
+AcTheme::SAcThemePalette CMenus::GetActiveTheme() const
+{
+	AcTheme::SAcThemePalette Pal = AcTheme::GetPalette(g_Config.m_AcUiThemePreset, OledAlpha());
+	if(Pal.m_Structured && g_Config.m_AcThemeCustomEnabled)
+	{
+		AcTheme::ApplyCustomSwatches(
+			Pal,
+			color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcThemeBgColor, false)),
+			color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcThemeSurfaceColor, false)),
+			color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcThemeAccentColor, false)),
+			OledAlpha());
+	}
+	return Pal;
+}
+
 ColorRGBA CMenus::GetColorX(float Alpha) const
 {
+	if(IsStructuredUi())
+		return GetActiveTheme().m_CheckMark.WithAlpha(Alpha);
 	ColorRGBA Color = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcColorX));
 	Color.a = Alpha;
 	return Color;
@@ -131,6 +163,13 @@ ColorRGBA CMenus::GetColorX(float Alpha) const
 
 ColorRGBA CMenus::GetColorBorder(float Alpha) const
 {
+	if(IsStructuredUi())
+	{
+		const auto Theme = GetActiveTheme();
+		if(IsOledUi())
+			return ColorRGBA(1.0f, 1.0f, 1.0f, std::clamp(Alpha * 0.38f, 0.08f, 0.55f));
+		return Alpha >= 0.70f ? Theme.m_BorderStrong.WithAlpha(Alpha) : Theme.m_Border.WithAlpha(std::max(Alpha, Theme.m_Border.a));
+	}
 	ColorRGBA Color = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcColorBorder));
 	Color.a = Alpha;
 	return Color;
@@ -138,6 +177,13 @@ ColorRGBA CMenus::GetColorBorder(float Alpha) const
 
 ColorRGBA CMenus::GetColorBg(float Alpha) const
 {
+	if(IsStructuredUi())
+	{
+		const auto Theme = GetActiveTheme();
+		if(Alpha >= 0.0f)
+			return Theme.m_CardBg.WithAlpha(Alpha);
+		return Theme.m_CardBg;
+	}
 	ColorRGBA Color = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcColorBg, true));
 	if(Alpha >= 0.0f)
 		Color.a = Alpha;
@@ -153,25 +199,61 @@ int CMenus::DoButton_Menu(CButtonContainer *pButtonContainer, const char *pText,
 {
 	CUIRect Text = *pRect;
 	const bool MouseInside = Ui()->HotItem() == pButtonContainer;
+	const bool Structured = IsStructuredUi();
+	const AcTheme::SAcThemePalette Theme = Structured ? GetActiveTheme() : AcTheme::GetPalette(AcTheme::AC_THEME_CLASSIC, OledAlpha());
 
-	if(g_Config.m_AcModernUi)
+	if(Structured)
 	{
+		ColorRGBA BorderColor;
 		if(Checked)
-			Color = GetThemeColor(0.35f);
+		{
+			Color = Theme.m_Accent;
+			BorderColor = Theme.m_IsLight ? Theme.m_Accent : Theme.m_BorderStrong;
+		}
 		else if(MouseInside)
-			Color = GetThemeColor(0.24f);
+		{
+			Color = Theme.m_ButtonHover;
+			BorderColor = Theme.m_BorderStrong.WithAlpha(std::max(0.45f, Theme.m_BorderStrong.a * 0.75f));
+		}
 		else
-			Color = ColorRGBA(0.04f, 0.05f, 0.08f, 0.50f);
+		{
+			Color = Theme.m_ButtonBg;
+			BorderColor = Theme.m_Border;
+		}
+
+		if(pRect->w > 4.0f && pRect->h > 4.0f)
+		{
+			pRect->Draw(BorderColor, Corners, Rounding);
+			CUIRect Inner;
+			pRect->Margin(1.0f, &Inner);
+			Inner.Draw(Color, Corners, std::max(0.0f, Rounding - 1.0f));
+		}
+		else
+		{
+			pRect->Draw(Color, Corners, Rounding);
+		}
 	}
 	else
 	{
-		if(Checked)
-			Color = ColorRGBA(0.6f, 0.6f, 0.6f, 0.5f);
-		else // TClient, why was this not here? ig they never use "checked" anywhere important
-			Color.a *= Ui()->ButtonColorMul(pButtonContainer);
-	}
+		if(g_Config.m_AcModernUi)
+		{
+			if(Checked)
+				Color = GetThemeColor(0.35f);
+			else if(MouseInside)
+				Color = GetThemeColor(0.24f);
+			else
+				Color = ColorRGBA(0.04f, 0.05f, 0.08f, 0.50f);
+		}
+		else
+		{
+			if(Checked)
+				Color = ColorRGBA(0.6f, 0.6f, 0.6f, 0.5f);
+			else // TClient, why was this not here? ig they never use "checked" anywhere important
+				Color.a *= Ui()->ButtonColorMul(pButtonContainer);
+		}
 
-	pRect->Draw(Color, Corners, Rounding);
+		pRect->Draw(Color, Corners, Rounding);
+	}
 
 	if(pImageName)
 	{
@@ -195,10 +277,16 @@ int CMenus::DoButton_Menu(CButtonContainer *pButtonContainer, const char *pText,
 
 	Text.HMargin(pRect->h >= 20.0f ? 2.0f : 1.0f, &Text);
 	Text.HMargin((Text.h * FontFactor) / 2.0f, &Text);
-	if(g_Config.m_AcModernUi && (Checked || MouseInside))
+	if(Structured)
+	{
+		TextRender()->TextColor(Checked ? Theme.m_OnAccent : Theme.m_TextPrimary);
+	}
+	else if(g_Config.m_AcModernUi && (Checked || MouseInside))
+	{
 		TextRender()->TextColor(ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f));
+	}
 	Ui()->DoLabel(&Text, pText, Text.h * CUi::ms_FontmodHeight, TEXTALIGN_MC);
-	if(g_Config.m_AcModernUi && (Checked || MouseInside))
+	if(Structured || (g_Config.m_AcModernUi && (Checked || MouseInside)))
 		TextRender()->TextColor(TextRender()->DefaultTextColor());
 
 	return Ui()->DoButtonLogic(pButtonContainer, Checked, pRect, Flags);
@@ -235,8 +323,61 @@ int CMenus::DoButton_MenuTab(CButtonContainer *pButtonContainer, const char *pTe
 	}
 
 	const bool IsVerticalSidebar = (Corners == IGraphics::CORNER_R && (pAnimator != nullptr || EdgeRounding >= 8.0f));
+	const bool IsTopBarTab = (Corners == IGraphics::CORNER_T);
+	const bool Structured = IsStructuredUi();
+	const AcTheme::SAcThemePalette Theme = Structured ? GetActiveTheme() : AcTheme::GetPalette(AcTheme::AC_THEME_CLASSIC, OledAlpha());
 
-	if(Checked)
+	if(Structured)
+	{
+		if(Checked)
+		{
+			ColorRGBA ColorMenuTab = IsTopBarTab ? ms_ColorTabbarActive : (IsOledUi() ? ColorRGBA(0.10f, 0.10f, 0.12f, 0.96f) : Theme.m_ButtonHover);
+			if(pActiveColor)
+				ColorMenuTab = *pActiveColor;
+
+			if(IsTopBarTab)
+			{
+				Rect.Draw(Theme.m_Border, Corners, EdgeRounding);
+				CUIRect InnerTab = Rect;
+				InnerTab.HSplitTop(1.0f, nullptr, &InnerTab);
+				InnerTab.VMargin(1.0f, &InnerTab);
+				InnerTab.Draw(ColorMenuTab, Corners, std::max(0.0f, EdgeRounding - 1.0f));
+
+				CUIRect Pill;
+				InnerTab.HSplitBottom(2.0f, nullptr, &Pill);
+				const float InsetX = std::clamp(InnerTab.w * 0.22f, 5.0f, 14.0f);
+				Pill.VMargin(InsetX, &Pill);
+				Pill.Draw(Theme.m_Accent, IGraphics::CORNER_ALL, 1.0f);
+			}
+			else
+			{
+				Rect.Draw(ColorMenuTab, Corners, EdgeRounding);
+				if(!IsVerticalSidebar)
+				{
+					CUIRect Underline;
+					Rect.HSplitBottom(2.0f, nullptr, &Underline);
+					const float InsetX = std::clamp(Rect.w * 0.14f, 4.0f, 12.0f);
+					Underline.VMargin(InsetX, &Underline);
+					Underline.Draw(Theme.m_Accent, IGraphics::CORNER_ALL, 1.0f);
+				}
+			}
+		}
+		else if(MouseInside)
+		{
+			ColorRGBA HoverColor = Theme.m_ButtonHover.WithAlpha(Theme.m_IsLight ? 0.95f : 0.45f);
+			if(pHoverColor)
+				HoverColor = *pHoverColor;
+			Rect.Draw(HoverColor, Corners, EdgeRounding);
+		}
+		else
+		{
+			if(pDefaultColor)
+				Rect.Draw(*pDefaultColor, Corners, EdgeRounding);
+			else if(!IsTopBarTab)
+				Rect.Draw(Theme.m_ButtonBg, Corners, EdgeRounding);
+		}
+	}
+	else if(Checked)
 	{
 		ColorRGBA ColorMenuTab = ms_ColorTabbarActive;
 		if(pActiveColor)
@@ -296,17 +437,23 @@ int CMenus::DoButton_MenuTab(CButtonContainer *pButtonContainer, const char *pTe
 	if(pCommunityIcon)
 	{
 		CUIRect CommunityIcon;
-		Rect.Margin(2.0f, &CommunityIcon);
+		Rect.Margin(Structured ? 3.5f : 2.0f, &CommunityIcon);
+		if(Structured && Checked && IsTopBarTab)
+			CommunityIcon.y -= 1.0f;
 		m_CommunityIcons.Render(pCommunityIcon, CommunityIcon, true);
 	}
 	else
 	{
 		CUIRect Label;
 		Rect.HMargin(2.0f, &Label);
-		if(g_Config.m_AcModernUi && (Checked || MouseInside))
+		if(Structured && Checked && IsTopBarTab)
+			Label.y -= 1.0f;
+		if(Structured)
+			TextRender()->TextColor((Checked || MouseInside) ? Theme.m_TextPrimary : Theme.m_TextMuted);
+		else if(g_Config.m_AcModernUi && (Checked || MouseInside))
 			TextRender()->TextColor(ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f));
 		Ui()->DoLabel(&Label, pText, Label.h * CUi::ms_FontmodHeight, TEXTALIGN_MC);
-		if(g_Config.m_AcModernUi && (Checked || MouseInside))
+		if(Structured || (g_Config.m_AcModernUi && (Checked || MouseInside)))
 			TextRender()->TextColor(TextRender()->DefaultTextColor());
 	}
 
@@ -351,8 +498,25 @@ int CMenus::DoButton_CheckBox_Common(const void *pId, const char *pText, const c
 	Label.VSplitLeft(5.0f, nullptr, &Label);
 
 	const bool MouseInside = Ui()->HotItem() == pId;
+	const bool Structured = IsStructuredUi();
+	const AcTheme::SAcThemePalette Theme = Structured ? GetActiveTheme() : AcTheme::GetPalette(AcTheme::AC_THEME_CLASSIC, OledAlpha());
+	const bool Checkable = *pBoxText == 'X';
 	Box.Margin(2.0f, &Box);
-	if(g_Config.m_AcModernUi)
+	if(Structured)
+	{
+		if(Checkable)
+		{
+			Box.Draw(Theme.m_Accent, IGraphics::CORNER_ALL, 3.0f);
+		}
+		else
+		{
+			Box.Draw(MouseInside ? Theme.m_BorderStrong : Theme.m_Border, IGraphics::CORNER_ALL, 3.0f);
+			CUIRect InnerBox;
+			Box.Margin(1.0f, &InnerBox);
+			InnerBox.Draw(Theme.m_ButtonBg, IGraphics::CORNER_ALL, 2.0f);
+		}
+	}
+	else if(g_Config.m_AcModernUi)
 	{
 		Box.Draw(MouseInside ? GetColorBorder(0.35f) : GetColorBg(0.60f), IGraphics::CORNER_ALL, 3.0f);
 		Box.DrawOutline(MouseInside ? GetColorBorder(0.85f) : GetColorBorder(0.40f));
@@ -362,15 +526,14 @@ int CMenus::DoButton_CheckBox_Common(const void *pId, const char *pText, const c
 		Box.Draw(ColorRGBA(1, 1, 1, 0.25f * Ui()->ButtonColorMul(pId)), IGraphics::CORNER_ALL, 3.0f);
 	}
 
-	const bool Checkable = *pBoxText == 'X';
 	if(Checkable)
 	{
 		TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT);
 		TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
-		if(g_Config.m_AcModernUi)
+		if(Structured || g_Config.m_AcModernUi)
 			TextRender()->TextColor(GetColorX(1.0f));
 		Ui()->DoLabel(&Box, FontIcon::XMARK, Box.h * CUi::ms_FontmodHeight, TEXTALIGN_MC);
-		if(g_Config.m_AcModernUi)
+		if(Structured || g_Config.m_AcModernUi)
 			TextRender()->TextColor(TextRender()->DefaultTextColor());
 		TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
 	}
@@ -380,10 +543,10 @@ int CMenus::DoButton_CheckBox_Common(const void *pId, const char *pText, const c
 	}
 
 	TextRender()->SetRenderFlags(0);
-	if(g_Config.m_AcModernUi && MouseInside)
+	if((Structured || g_Config.m_AcModernUi) && MouseInside)
 		TextRender()->TextColor(ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f));
 	Ui()->DoLabel(&Label, pText, Box.h * CUi::ms_FontmodHeight, TEXTALIGN_ML);
-	if(g_Config.m_AcModernUi && MouseInside)
+	if((Structured || g_Config.m_AcModernUi) && MouseInside)
 		TextRender()->TextColor(TextRender()->DefaultTextColor());
 
 	return Ui()->DoButtonLogic(pId, 0, pRect, Flags);
@@ -1207,6 +1370,14 @@ void CMenus::Render()
 				dbg_assert_failed("Invalid m_MenuPage: %d", m_MenuPage);
 			}
 
+			if(IsStructuredUi())
+			{
+				const auto Theme = GetActiveTheme();
+				TabBar.Draw(Theme.m_TopBarBg, IGraphics::CORNER_T, 10.0f);
+				CUIRect TopLine;
+				TabBar.HSplitBottom(1.0f, nullptr, &TopLine);
+				TopLine.Draw(Theme.m_Border, IGraphics::CORNER_NONE, 0.0f);
+			}
 			RenderMenubar(TabBar, ClientState);
 		}
 		break;
@@ -1259,6 +1430,14 @@ void CMenus::Render()
 				dbg_assert_failed("Invalid m_GamePage: %d", m_GamePage);
 			}
 
+			if(IsStructuredUi())
+			{
+				const auto Theme = GetActiveTheme();
+				TabBar.Draw(Theme.m_TopBarBg, IGraphics::CORNER_T, 10.0f);
+				CUIRect TopLine;
+				TabBar.HSplitBottom(1.0f, nullptr, &TopLine);
+				TopLine.Draw(Theme.m_Border, IGraphics::CORNER_NONE, 0.0f);
+			}
 			RenderMenubar(TabBar, ClientState);
 		}
 		break;
@@ -2569,7 +2748,18 @@ void CMenus::UpdateColors()
 {
 	ms_GuiColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_UiColor, true));
 
-	if(g_Config.m_AcModernUi)
+	if(IsStructuredUi())
+	{
+		const auto Theme = GetActiveTheme();
+		ms_ColorTabbarInactiveOutgame = Theme.m_TopBarBg.WithAlpha(std::min(0.94f, Theme.m_TopBarBg.a * 0.92f));
+		ms_ColorTabbarActiveOutgame = Theme.m_PanelBg;
+		ms_ColorTabbarHoverOutgame = Theme.m_ButtonHover.WithAlpha(0.55f);
+
+		ms_ColorTabbarInactiveIngame = Theme.m_TopBarBg.WithAlpha(std::min(0.96f, Theme.m_TopBarBg.a * 0.95f));
+		ms_ColorTabbarActiveIngame = Theme.m_PanelBg.WithAlpha(std::min(0.98f, Theme.m_PanelBg.a + 0.04f));
+		ms_ColorTabbarHoverIngame = Theme.m_ButtonHover.WithAlpha(0.65f);
+	}
+	else if(g_Config.m_AcModernUi)
 	{
 		// AClient Modern Dark-Glass Theme: dark translucent glass with violet accent
 		ms_ColorTabbarInactiveOutgame = ColorRGBA(0.02f, 0.025f, 0.045f, 0.45f);

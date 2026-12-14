@@ -482,7 +482,7 @@ void CMenus::RenderSettingsTClientSettings(CUIRect MainView)
 		{
 			Section.w = (MainView.x + MainView.w - 1.0f) - Section.x;
 		}
-		if(g_Config.m_AcModernUi)
+		if(IsStructuredUi() || g_Config.m_AcModernUi)
 		{
 			Section.Draw(GetColorBorder(0.40f), IGraphics::CORNER_ALL, 10.0f);
 			CUIRect Inner = Section;
@@ -1585,7 +1585,7 @@ void CMenus::RenderSettingsTClientChatBinds(CUIRect MainView)
 		{
 			Section.w = (MainView.x + MainView.w - 1.0f) - Section.x;
 		}
-		if(g_Config.m_AcModernUi)
+		if(IsStructuredUi() || g_Config.m_AcModernUi)
 		{
 			Section.Draw(GetColorBorder(0.40f), IGraphics::CORNER_ALL, 10.0f);
 			CUIRect Inner = Section;
@@ -3697,27 +3697,30 @@ void CMenus::RenderSettingsAClient(CUIRect MainView)
 {
 	CUIRect TabBar, Button;
 	MainView.HSplitTop(LineSize, &TabBar, &MainView);
-	const float TabWidth = TabBar.w / 6.0f;
-	static CButtonContainer s_aAClientTabs[6] = {};
-	const char *apTabNames[6] = {
+	constexpr int NUM_AC_SUBTABS = 7;
+	const float TabWidth = TabBar.w / (float)NUM_AC_SUBTABS;
+	static CButtonContainer s_aAClientTabs[NUM_AC_SUBTABS] = {};
+	const char *apTabNames[NUM_AC_SUBTABS] = {
 		TCLocalize("Settings"),
 		TCLocalize("Visual & HUD"),
 		TCLocalize("Race Stats"),
 		TCLocalize("Perfiles"),
 		TCLocalize("Games"),
-		TCLocalize("Mod")};
-	const int aTabIds[6] = {
+		TCLocalize("Mod"),
+		TCLocalize("Apariencia")};
+	const int aTabIds[NUM_AC_SUBTABS] = {
 		ACLIENT_TAB_SETTINGS,
 		ACLIENT_TAB_HUD,
 		ACLIENT_TAB_RACESTATS,
 		ACLIENT_TAB_PROFILES,
 		ACLIENT_TAB_GAMES,
-		ACLIENT_TAB_MOD};
+		ACLIENT_TAB_MOD,
+		ACLIENT_TAB_APPEARANCE};
 
-	for(int Tab = 0; Tab < 6; ++Tab)
+	for(int Tab = 0; Tab < NUM_AC_SUBTABS; ++Tab)
 	{
 		TabBar.VSplitLeft(TabWidth, &Button, &TabBar);
-		const int Corners = Tab == 0 ? IGraphics::CORNER_L : (Tab == 5 ? IGraphics::CORNER_R : IGraphics::CORNER_NONE);
+		const int Corners = Tab == 0 ? IGraphics::CORNER_L : (Tab == NUM_AC_SUBTABS - 1 ? IGraphics::CORNER_R : IGraphics::CORNER_NONE);
 		if(DoButton_MenuTab(&s_aAClientTabs[Tab], apTabNames[Tab], m_CurAClientTab == aTabIds[Tab], &Button, Corners, nullptr, nullptr, nullptr, nullptr, 4.0f))
 			m_CurAClientTab = aTabIds[Tab];
 	}
@@ -3820,6 +3823,8 @@ void CMenus::RenderSettingsAClient(CUIRect MainView)
 		RenderSettingsAClientProfiles(MainView);
 	else if(m_CurAClientTab == ACLIENT_TAB_GAMES)
 		RenderSettingsAClientGames(MainView);
+	else if(m_CurAClientTab == ACLIENT_TAB_APPEARANCE)
+		RenderSettingsAClientAppearance(MainView);
 	else
 		RenderSettingsAClientMod(MainView);
 }
@@ -3827,6 +3832,320 @@ void CMenus::RenderSettingsAClient(CUIRect MainView)
 void CMenus::RenderSettingsAClientHud(CUIRect MainView)
 {
 	RenderSettingsAClientSettings(MainView);
+}
+
+void CMenus::RenderSettingsAClientAppearance(CUIRect MainView)
+{
+	CUIRect Column, LeftView, RightView, Button, Label;
+
+	static CScrollRegion s_ScrollRegionApp;
+	CScrollRegionParams ScrollParams;
+	ScrollParams.m_ScrollUnit = 60.0f;
+	ScrollParams.m_ForceShowScrollbar = true;
+	ScrollParams.m_ScrollbarMargin = 5.0f;
+	s_ScrollRegionApp.Begin(&MainView, &ScrollParams);
+
+	static std::vector<CUIRect> s_SectionBoxesApp;
+	const float ScrollOffset = MainView.y;
+	static float s_PrevScrollOffsetApp = 0.0f;
+
+	MainView.VSplitRight(5.0f, &MainView, nullptr);
+	MainView.VSplitLeft(5.0f, nullptr, &MainView);
+
+	MainView.VSplitMid(&LeftView, &RightView, MarginBetweenViews);
+	LeftView.VSplitLeft(MarginSmall, nullptr, &LeftView);
+	RightView.VSplitRight(MarginSmall, &RightView, nullptr);
+
+	for(CUIRect &Section : s_SectionBoxesApp)
+	{
+		float Padding = MarginBetweenViews * 0.6666f;
+		Section.w += Padding;
+		Section.h += Padding;
+		Section.x -= Padding * 0.5f;
+		Section.y -= Padding * 0.5f;
+		Section.y -= s_PrevScrollOffsetApp - ScrollOffset;
+		if(Section.x < MainView.x + 1.0f)
+		{
+			float Diff = (MainView.x + 1.0f) - Section.x;
+			Section.x += Diff;
+			Section.w -= Diff;
+		}
+		if(Section.x + Section.w > MainView.x + MainView.w - 1.0f)
+		{
+			Section.w = (MainView.x + MainView.w - 1.0f) - Section.x;
+		}
+		if(IsStructuredUi() || g_Config.m_AcModernUi)
+		{
+			Section.Draw(GetColorBorder(0.40f), IGraphics::CORNER_ALL, 10.0f);
+			CUIRect Inner = Section;
+			Inner.Margin(1.0f, &Inner);
+			Inner.Draw(GetColorBg(), IGraphics::CORNER_ALL, 9.0f);
+		}
+		else
+		{
+			Section.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f), IGraphics::CORNER_ALL, 10.0f);
+		}
+	}
+	s_PrevScrollOffsetApp = ScrollOffset;
+	s_SectionBoxesApp.clear();
+
+	// Columna izquierda: selector de tema global y diseño de inicio
+	Column = LeftView;
+	Column.HSplitTop(Margin, nullptr, &Column);
+	s_SectionBoxesApp.push_back(Column);
+	Column.HSplitTop(HeadlineHeight, &Label, &Column);
+	Ui()->DoLabel(&Label, TCLocalize("Tema Global de Menus (AClient)"), HeadlineFontSize, TEXTALIGN_ML);
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+
+	Column.HSplitTop(16.0f, &Label, &Column);
+	TextRender()->TextColor(0.75f, 0.78f, 0.85f, 0.95f);
+	Ui()->DoLabel(&Label, TCLocalize("Elige un tema o toca los 3 cuadros de color a la izquierda para editar Fondo, Superficie y Acento:"), 11.5f, TEXTALIGN_ML);
+	TextRender()->TextColor(TextRender()->DefaultTextColor());
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+
+	const int ActivePreset = AcTheme::IsStructuredPreset(g_Config.m_AcUiThemePreset) ? g_Config.m_AcUiThemePreset : (g_Config.m_AcModernUi != 0 ? AcTheme::AC_THEME_CUSTOM : AcTheme::AC_THEME_CLASSIC);
+	static const int s_aThemeOrder[AcTheme::AC_THEME_COUNT] = {
+		AcTheme::AC_THEME_DARK,
+		AcTheme::AC_THEME_OLED,
+		AcTheme::AC_THEME_GLASS,
+		AcTheme::AC_THEME_MIDNIGHT_CYAN,
+		AcTheme::AC_THEME_LIGHT,
+		AcTheme::AC_THEME_HIGH_CONTRAST,
+		AcTheme::AC_THEME_CUSTOM,
+		AcTheme::AC_THEME_CLASSIC,
+	};
+	static CButtonContainer s_aThemeBtns[AcTheme::AC_THEME_COUNT];
+	static CButtonContainer s_aThemeSwatchBtns[AcTheme::AC_THEME_COUNT][3];
+	const float CurAlpha = OledAlpha();
+
+	auto OpenSwatchPicker = [&](unsigned int *pTargetColor, bool WithAlpha) {
+		const ColorHSLA CurHsla(*pTargetColor, WithAlpha);
+		m_ColorPickerPopupContext.m_pHslaColor = pTargetColor;
+		m_ColorPickerPopupContext.m_HslaColor = CurHsla;
+		m_ColorPickerPopupContext.m_HsvaColor = color_cast<ColorHSVA>(CurHsla);
+		m_ColorPickerPopupContext.m_RgbaColor = color_cast<ColorRGBA>(m_ColorPickerPopupContext.m_HsvaColor);
+		m_ColorPickerPopupContext.m_Alpha = WithAlpha;
+		Ui()->ShowPopupColorPicker(Ui()->MouseX(), Ui()->MouseY(), &m_ColorPickerPopupContext);
+	};
+
+	for(int i = 0; i < AcTheme::AC_THEME_COUNT; ++i)
+	{
+		const int ThemeId = s_aThemeOrder[i];
+		const AcTheme::SAcThemePalette Pal = AcTheme::GetPalette(ThemeId, CurAlpha);
+		CUIRect RowRect, SwatchStrip, BtnRect;
+		Column.HSplitTop(LineSize + 3.0f, &RowRect, &Column);
+		RowRect.VSplitLeft(52.0f, &SwatchStrip, &BtnRect);
+		BtnRect.VSplitLeft(6.0f, nullptr, &BtnRect);
+
+		// 3 bloques clicables de muestra: fondo, superficie y acento
+		CUIRect aSwatches[3];
+		SwatchStrip.HMargin(2.5f, &SwatchStrip);
+		SwatchStrip.VSplitLeft(15.0f, &aSwatches[0], &SwatchStrip);
+		SwatchStrip.VSplitLeft(3.5f, nullptr, &SwatchStrip);
+		SwatchStrip.VSplitLeft(15.0f, &aSwatches[1], &SwatchStrip);
+		SwatchStrip.VSplitLeft(3.5f, nullptr, &SwatchStrip);
+		aSwatches[2] = SwatchStrip;
+
+		ColorRGBA aSwatchCols[3] = {Pal.m_SwatchBg, Pal.m_SwatchSurface, Pal.m_SwatchAccent};
+		if(ThemeId == ActivePreset && AcTheme::IsStructuredPreset(ThemeId) && g_Config.m_AcThemeCustomEnabled)
+		{
+			aSwatchCols[0] = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcThemeBgColor, false));
+			aSwatchCols[1] = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcThemeSurfaceColor, false));
+			aSwatchCols[2] = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcThemeAccentColor, false));
+		}
+		else if(ThemeId == AcTheme::AC_THEME_CUSTOM)
+		{
+			aSwatchCols[0] = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcColorBg, true)).WithAlpha(1.0f);
+			aSwatchCols[1] = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcColorBorder, false));
+			aSwatchCols[2] = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_AcColorDetails, false));
+		}
+		else if(ThemeId == AcTheme::AC_THEME_CLASSIC)
+		{
+			aSwatchCols[2] = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_UiColor, true)).WithAlpha(1.0f);
+		}
+
+		static const char *s_apSlotTooltips[3] = {
+			"Click para editar: Fondo",
+			"Click para editar: Superficie",
+			"Click para editar: Acento",
+		};
+		unsigned int *apTargets[3] = {
+			(unsigned int *)&g_Config.m_AcThemeBgColor,
+			(unsigned int *)&g_Config.m_AcThemeSurfaceColor,
+			(unsigned int *)&g_Config.m_AcThemeAccentColor,
+		};
+		bool aTargetAlpha[3] = {false, false, false};
+		if(ThemeId == AcTheme::AC_THEME_CUSTOM)
+		{
+			apTargets[0] = (unsigned int *)&g_Config.m_AcColorBg;
+			apTargets[1] = (unsigned int *)&g_Config.m_AcColorBorder;
+			apTargets[2] = (unsigned int *)&g_Config.m_AcColorDetails;
+			aTargetAlpha[0] = true;
+		}
+		else if(ThemeId == AcTheme::AC_THEME_CLASSIC)
+		{
+			apTargets[0] = (unsigned int *)&g_Config.m_UiColor;
+			apTargets[1] = (unsigned int *)&g_Config.m_UiColor;
+			apTargets[2] = (unsigned int *)&g_Config.m_UiColor;
+			aTargetAlpha[0] = true;
+			aTargetAlpha[1] = true;
+			aTargetAlpha[2] = true;
+		}
+
+		for(int Slot = 0; Slot < 3; ++Slot)
+		{
+			const bool PickerOnSlot = Ui()->IsPopupOpen(&m_ColorPickerPopupContext) && m_ColorPickerPopupContext.m_pHslaColor == apTargets[Slot] && ActivePreset == ThemeId;
+			const bool SwatchHot = Ui()->HotItem() == &s_aThemeSwatchBtns[ThemeId][Slot] || PickerOnSlot;
+			aSwatches[Slot].Draw(aSwatchCols[Slot], IGraphics::CORNER_ALL, 3.0f);
+			aSwatches[Slot].DrawOutline(SwatchHot ? ColorRGBA(1.0f, 1.0f, 1.0f, 0.90f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.28f));
+
+			if(Ui()->DoButtonLogic(&s_aThemeSwatchBtns[ThemeId][Slot], 0, &aSwatches[Slot], BUTTONFLAG_LEFT))
+			{
+				if(AcTheme::IsStructuredPreset(ThemeId))
+				{
+					if(ActivePreset != ThemeId || !g_Config.m_AcThemeCustomEnabled)
+					{
+						g_Config.m_AcUiThemePreset = ThemeId;
+						g_Config.m_AcModernUi = 1;
+						g_Config.m_AcThemeBgColor = color_cast<ColorHSLA>(Pal.m_SwatchBg).Pack(false);
+						g_Config.m_AcThemeSurfaceColor = color_cast<ColorHSLA>(Pal.m_SwatchSurface).Pack(false);
+						g_Config.m_AcThemeAccentColor = color_cast<ColorHSLA>(Pal.m_SwatchAccent).Pack(false);
+						g_Config.m_AcThemeCustomEnabled = 1;
+						UpdateColors();
+					}
+					OpenSwatchPicker(apTargets[Slot], false);
+				}
+				else if(ThemeId == AcTheme::AC_THEME_CUSTOM)
+				{
+					g_Config.m_AcUiThemePreset = AcTheme::AC_THEME_CUSTOM;
+					g_Config.m_AcModernUi = 1;
+					g_Config.m_AcThemeCustomEnabled = 0;
+					UpdateColors();
+					OpenSwatchPicker(apTargets[Slot], aTargetAlpha[Slot]);
+				}
+				else
+				{
+					g_Config.m_AcUiThemePreset = AcTheme::AC_THEME_CLASSIC;
+					g_Config.m_AcModernUi = 0;
+					g_Config.m_AcThemeCustomEnabled = 0;
+					UpdateColors();
+					OpenSwatchPicker(apTargets[Slot], true);
+				}
+			}
+			const char *pTip = (ThemeId == AcTheme::AC_THEME_CLASSIC) ? "Click para editar: Color UI clasica" : s_apSlotTooltips[Slot];
+			GameClient()->m_Tooltips.DoToolTip(&s_aThemeSwatchBtns[ThemeId][Slot], &aSwatches[Slot], TCLocalize(pTip));
+		}
+
+		if(DoButton_Menu(&s_aThemeBtns[ThemeId], TCLocalize(Pal.m_pName), ActivePreset == ThemeId ? 1 : 0, &BtnRect, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f))
+		{
+			if(ActivePreset != ThemeId)
+				g_Config.m_AcThemeCustomEnabled = 0;
+			g_Config.m_AcUiThemePreset = ThemeId;
+			g_Config.m_AcModernUi = (ThemeId == AcTheme::AC_THEME_CLASSIC) ? 0 : 1;
+			UpdateColors();
+		}
+		GameClient()->m_Tooltips.DoToolTip(&s_aThemeBtns[ThemeId], &BtnRect, TCLocalize(Pal.m_pDesc));
+		Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	}
+
+	{
+		static int s_LastThemeCustomEn = -1;
+		static unsigned int s_LastThemeBg = 0;
+		static unsigned int s_LastThemeSurf = 0;
+		static unsigned int s_LastThemeAcc = 0;
+		static unsigned int s_LastUiCol = 0;
+		static unsigned int s_LastModBg = 0;
+		static unsigned int s_LastModBorder = 0;
+		static unsigned int s_LastModDet = 0;
+		if(s_LastThemeCustomEn != g_Config.m_AcThemeCustomEnabled ||
+			s_LastThemeBg != g_Config.m_AcThemeBgColor ||
+			s_LastThemeSurf != g_Config.m_AcThemeSurfaceColor ||
+			s_LastThemeAcc != g_Config.m_AcThemeAccentColor ||
+			s_LastUiCol != g_Config.m_UiColor ||
+			s_LastModBg != g_Config.m_AcColorBg ||
+			s_LastModBorder != g_Config.m_AcColorBorder ||
+			s_LastModDet != g_Config.m_AcColorDetails)
+		{
+			s_LastThemeCustomEn = g_Config.m_AcThemeCustomEnabled;
+			s_LastThemeBg = g_Config.m_AcThemeBgColor;
+			s_LastThemeSurf = g_Config.m_AcThemeSurfaceColor;
+			s_LastThemeAcc = g_Config.m_AcThemeAccentColor;
+			s_LastUiCol = g_Config.m_UiColor;
+			s_LastModBg = g_Config.m_AcColorBg;
+			s_LastModBorder = g_Config.m_AcColorBorder;
+			s_LastModDet = g_Config.m_AcColorDetails;
+			UpdateColors();
+		}
+	}
+
+	if(AcTheme::IsStructuredPreset(ActivePreset))
+	{
+		Column.HSplitTop(MarginSmall, nullptr, &Column);
+		Column.HSplitTop(LineSize, &Button, &Column);
+		const int PrevAlpha = g_Config.m_AcOledUiAlpha;
+		Ui()->DoScrollbarOption(&g_Config.m_AcOledUiAlpha, &g_Config.m_AcOledUiAlpha, &Button, TCLocalize("Opacidad de paneles"), 60, 98, &CUi::ms_LinearScrollbarScale, 0, "%");
+		if(g_Config.m_AcOledUiAlpha != PrevAlpha)
+			UpdateColors();
+
+		if(g_Config.m_AcThemeCustomEnabled)
+		{
+			Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+			Column.HSplitTop(LineSize, &Button, &Column);
+			static CButtonContainer s_BtnResetThemeSwatches;
+			if(DoButton_Menu(&s_BtnResetThemeSwatches, TCLocalize("Restablecer colores del tema"), 0, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f))
+			{
+				g_Config.m_AcThemeCustomEnabled = 0;
+				UpdateColors();
+			}
+		}
+	}
+
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+	s_SectionBoxesApp.back().h = Column.y - s_SectionBoxesApp.back().y;
+	LeftView = Column;
+
+	// Columna derecha: colores personalizados del modo Moderno
+	Column = RightView;
+	Column.HSplitTop(Margin, nullptr, &Column);
+	s_SectionBoxesApp.push_back(Column);
+	Column.HSplitTop(HeadlineHeight, &Label, &Column);
+	Ui()->DoLabel(&Label, TCLocalize("Colores Personalizados (Modo Moderno)"), HeadlineFontSize, TEXTALIGN_ML);
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+
+	if(ActivePreset != AcTheme::AC_THEME_CUSTOM)
+	{
+		Column.HSplitTop(28.0f, &Label, &Column);
+		TextRender()->TextColor(0.85f, 0.85f, 0.90f, 0.90f);
+		SLabelProperties NoteProps;
+		NoteProps.m_MaxWidth = Label.w;
+		Ui()->DoLabel(&Label, TCLocalize("El tema actual usa paleta predefinida. Selecciona 'Moderno Personalizable' a la izquierda para editar estos colores."), 11.5f, TEXTALIGN_TL, NoteProps);
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+		Column.HSplitTop(MarginSmall, nullptr, &Column);
+	}
+
+	static CButtonContainer s_AppColorXReset;
+	DoLine_ColorPicker(&s_AppColorXReset, LineSize, 12.0f, MarginSmall, &Column, TCLocalize("Color de la X (ON / OFF)"), (unsigned int *)&g_Config.m_AcColorX, color_cast<ColorRGBA>(ColorHSLA(12050856)), false);
+
+	static CButtonContainer s_AppColorBorderReset;
+	DoLine_ColorPicker(&s_AppColorBorderReset, LineSize, 12.0f, MarginSmall, &Column, TCLocalize("Color del borde"), (unsigned int *)&g_Config.m_AcColorBorder, color_cast<ColorRGBA>(ColorHSLA(12050856)), false);
+
+	static CButtonContainer s_AppColorBgReset;
+	DoLine_ColorPicker(&s_AppColorBgReset, LineSize, 12.0f, MarginSmall, &Column, TCLocalize("Color del fondo"), (unsigned int *)&g_Config.m_AcColorBg, color_cast<ColorRGBA>(ColorHSLA(3215086858, true)), false, nullptr, true);
+
+	static CButtonContainer s_AppColorDetailsReset;
+	DoLine_ColorPicker(&s_AppColorDetailsReset, LineSize, 12.0f, MarginSmall, &Column, TCLocalize("Color detalles"), (unsigned int *)&g_Config.m_AcColorDetails, color_cast<ColorRGBA>(ColorHSLA(12050856)), false);
+
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+	s_SectionBoxesApp.back().h = Column.y - s_SectionBoxesApp.back().y;
+	RightView = Column;
+
+	CUIRect ScrollRegion;
+	ScrollRegion.x = MainView.x;
+	ScrollRegion.y = std::max(LeftView.y, RightView.y) + MarginSmall * 2.0f;
+	ScrollRegion.w = MainView.w;
+	ScrollRegion.h = 0.0f;
+	s_ScrollRegionApp.AddRect(ScrollRegion);
+	s_ScrollRegionApp.End();
 }
 
 static const char *GetChessPieceIcon(char Piece)
@@ -6546,9 +6865,415 @@ void CMenus::RenderSettingsAClientGames(CUIRect MainView)
 	}
 }
 
+namespace
+{
+enum EAcBlockId
+{
+	// Settings
+	AC_BLK_INPUT = 0,
+	AC_BLK_SNAP_TAP,
+	AC_BLK_NETWORK,
+	AC_BLK_FAST_PRACTICE,
+	AC_BLK_OPTIMIZER,
+	AC_BLK_SKIN_STEALER,
+	AC_BLK_CHAT_ECHO,
+	AC_BLK_AUTO_TEAM_LOCK,
+	AC_BLK_BG_ALERTS,
+	AC_BLK_VOICE_CHAT,
+	AC_BLK_SOUND_PACKS,
+
+	// Visual & HUD
+	AC_BLK_OVERLAY_HUD,
+	AC_BLK_MUSIC_PLAYER,
+	AC_BLK_KEYSTROKES,
+	AC_BLK_FOCUS_MODE,
+	AC_BLK_HOOK_GLOW,
+	AC_BLK_REAL_HITBOX,
+	AC_BLK_ASPECT_RATIO,
+	AC_BLK_TEXT_GRADIENTS,
+	AC_BLK_MEDIA_BG,
+	AC_BLK_TEE_FINISH,
+
+	AC_BLK_COUNT
+};
+
+struct SAcBlockDef
+{
+	int m_Id;
+	const char *m_pKey;
+	const char *m_pTitle;
+	bool m_Visual;
+	int m_DefaultCol;
+};
+
+static const SAcBlockDef gs_aAcBlockDefs[AC_BLK_COUNT] = {
+	{AC_BLK_INPUT, "input", "Input", false, 0},
+	{AC_BLK_SNAP_TAP, "snap_tap", "Snap Tap", false, 0},
+	{AC_BLK_NETWORK, "network", "Network & Metrics", false, 0},
+	{AC_BLK_FAST_PRACTICE, "fast_practice", "Fast Practice", false, 0},
+	{AC_BLK_OPTIMIZER, "optimizer", "FPS Booster & Optimizer", false, 0},
+	{AC_BLK_SKIN_STEALER, "skin_stealer", "Skin Stealer", false, 0},
+	{AC_BLK_CHAT_ECHO, "chat_echo", "Chat & Echo", false, 1},
+	{AC_BLK_AUTO_TEAM_LOCK, "auto_team_lock", "Auto Team Lock", false, 1},
+	{AC_BLK_BG_ALERTS, "bg_alerts", "Background Alerts", false, 1},
+	{AC_BLK_VOICE_CHAT, "voice_chat", "Voice Chat", false, 1},
+	{AC_BLK_SOUND_PACKS, "sound_packs", "Sound Packs", false, 1},
+
+	{AC_BLK_OVERLAY_HUD, "overlay_hud", "Overlay & HUD", true, 0},
+	{AC_BLK_MUSIC_PLAYER, "music_player", "Music Player", true, 0},
+	{AC_BLK_KEYSTROKES, "keystrokes", "Keystrokes", true, 0},
+	{AC_BLK_FOCUS_MODE, "focus_mode", "Focus Mode", true, 0},
+	{AC_BLK_HOOK_GLOW, "hook_glow", "Hook Glow", true, 1},
+	{AC_BLK_REAL_HITBOX, "real_hitbox", "Real Hitbox", true, 1},
+	{AC_BLK_ASPECT_RATIO, "aspect_ratio", "Aspect Ratio", true, 1},
+	{AC_BLK_TEXT_GRADIENTS, "text_gradients", "Gradientes de Texto", true, 1},
+	{AC_BLK_MEDIA_BG, "media_bg", "Fondos Multimedia", true, 1},
+	{AC_BLK_TEE_FINISH, "tee_finish", "Acabado de Tees", true, 1},
+};
+
+static constexpr const char *AC_BLOCK_ORDER_FILE = "ac_orden.txt";
+
+struct SAcBlockCol
+{
+	int m_aIds[AC_BLK_COUNT] = {};
+	int m_Count = 0;
+
+	void Clear() { m_Count = 0; }
+
+	void PushBack(int Id)
+	{
+		if(m_Count < AC_BLK_COUNT)
+			m_aIds[m_Count++] = Id;
+	}
+
+	void InsertAt(int Index, int Id)
+	{
+		if(m_Count >= AC_BLK_COUNT)
+			return;
+		const int Clamped = std::clamp(Index, 0, m_Count);
+		for(int i = m_Count; i > Clamped; --i)
+			m_aIds[i] = m_aIds[i - 1];
+		m_aIds[Clamped] = Id;
+		++m_Count;
+	}
+
+	void RemoveAt(int Index)
+	{
+		if(Index < 0 || Index >= m_Count)
+			return;
+		for(int i = Index; i + 1 < m_Count; ++i)
+			m_aIds[i] = m_aIds[i + 1];
+		--m_Count;
+	}
+};
+
+struct SAcBlockOrderState
+{
+	bool m_Loaded = false;
+	SAcBlockCol m_aSettingsCols[2];
+	SAcBlockCol m_aVisualCols[2];
+
+	void ResetDefaults(bool ResetSettings, bool ResetVisual)
+	{
+		if(ResetSettings)
+		{
+			m_aSettingsCols[0].Clear();
+			m_aSettingsCols[1].Clear();
+		}
+		if(ResetVisual)
+		{
+			m_aVisualCols[0].Clear();
+			m_aVisualCols[1].Clear();
+		}
+		for(const SAcBlockDef &Def : gs_aAcBlockDefs)
+		{
+			if(Def.m_Visual && ResetVisual)
+				m_aVisualCols[Def.m_DefaultCol].PushBack(Def.m_Id);
+			else if(!Def.m_Visual && ResetSettings)
+				m_aSettingsCols[Def.m_DefaultCol].PushBack(Def.m_Id);
+		}
+	}
+
+	bool MoveBlock(bool VisualTab, int BlockId, int TargetCol, int TargetPos)
+	{
+		if(BlockId < 0 || BlockId >= AC_BLK_COUNT || gs_aAcBlockDefs[BlockId].m_Visual != VisualTab)
+			return false;
+
+		SAcBlockCol *apCols = VisualTab ? m_aVisualCols : m_aSettingsCols;
+		TargetCol = std::clamp(TargetCol, 0, 1);
+
+		int SrcCol = -1;
+		int SrcPos = -1;
+		for(int c = 0; c < 2 && SrcCol < 0; ++c)
+		{
+			for(int p = 0; p < apCols[c].m_Count; ++p)
+			{
+				if(apCols[c].m_aIds[p] == BlockId)
+				{
+					SrcCol = c;
+					SrcPos = p;
+					break;
+				}
+			}
+		}
+		if(SrcCol < 0)
+			return false;
+
+		const int RemainingInTarget = apCols[TargetCol].m_Count - (SrcCol == TargetCol ? 1 : 0);
+		TargetPos = std::clamp(TargetPos, 0, std::max(0, RemainingInTarget));
+		if(SrcCol == TargetCol && SrcPos == TargetPos)
+			return false;
+
+		apCols[SrcCol].RemoveAt(SrcPos);
+		apCols[TargetCol].InsertAt(TargetPos, BlockId);
+		return true;
+	}
+
+	bool Save(IStorage *pStorage) const
+	{
+		if(!pStorage)
+			return false;
+		IOHANDLE File = pStorage->OpenFile(AC_BLOCK_ORDER_FILE, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+		if(!File)
+			return false;
+
+		auto WriteLine = [&](const char *pLine) {
+			io_write(File, pLine, str_length(pLine));
+			io_write(File, "\n", 1);
+		};
+		auto WriteSection = [&](const char *pHeader, const SAcBlockCol &Col) {
+			WriteLine(pHeader);
+			for(int i = 0; i < Col.m_Count; ++i)
+			{
+				const int Id = Col.m_aIds[i];
+				if(Id >= 0 && Id < AC_BLK_COUNT)
+					WriteLine(gs_aAcBlockDefs[Id].m_pKey);
+			}
+			WriteLine("");
+		};
+
+		WriteLine("# Orden de bloques de AClient (Settings y Visual & HUD)");
+		WriteLine("# Los bloques inferiores (Configs Players, Auto-Updater, Noticias) permanecen fijos.");
+		WriteLine("");
+		WriteSection("[settings_left]", m_aSettingsCols[0]);
+		WriteSection("[settings_right]", m_aSettingsCols[1]);
+		WriteSection("[visual_left]", m_aVisualCols[0]);
+		WriteSection("[visual_right]", m_aVisualCols[1]);
+
+		io_close(File);
+		return true;
+	}
+
+	void Load(IStorage *pStorage)
+	{
+		m_Loaded = true;
+		m_aSettingsCols[0].Clear();
+		m_aSettingsCols[1].Clear();
+		m_aVisualCols[0].Clear();
+		m_aVisualCols[1].Clear();
+
+		IOHANDLE File = pStorage ? pStorage->OpenFile(AC_BLOCK_ORDER_FILE, IOFLAG_READ, IStorage::TYPE_SAVE) : nullptr;
+		if(!File)
+		{
+			ResetDefaults(true, true);
+			if(pStorage)
+				Save(pStorage);
+			return;
+		}
+
+		bool aSeen[AC_BLK_COUNT] = {};
+		int Section = -1; // 0: settings_left, 1: settings_right, 2: visual_left, 3: visual_right
+		CLineReader LineReader;
+		if(LineReader.OpenFile(File))
+		{
+			while(const char *pRawLine = LineReader.Get())
+			{
+				const char *pLine = str_skip_whitespaces_const(pRawLine);
+				if(!pLine || pLine[0] == '\0' || pLine[0] == '#')
+					continue;
+
+				char aLine[64];
+				str_copy(aLine, pLine, sizeof(aLine));
+				int Len = str_length(aLine);
+				while(Len > 0 && (aLine[Len - 1] == ' ' || aLine[Len - 1] == '\t' || aLine[Len - 1] == '\r'))
+					aLine[--Len] = '\0';
+				if(Len == 0)
+					continue;
+
+				if(str_comp(aLine, "[settings_left]") == 0)
+					Section = 0;
+				else if(str_comp(aLine, "[settings_right]") == 0)
+					Section = 1;
+				else if(str_comp(aLine, "[visual_left]") == 0)
+					Section = 2;
+				else if(str_comp(aLine, "[visual_right]") == 0)
+					Section = 3;
+				else if(Section >= 0)
+				{
+					for(const SAcBlockDef &Def : gs_aAcBlockDefs)
+					{
+						if(str_comp(aLine, Def.m_pKey) == 0 && !aSeen[Def.m_Id] && Def.m_Visual == (Section >= 2))
+						{
+							aSeen[Def.m_Id] = true;
+							if(Section < 2)
+								m_aSettingsCols[Section].PushBack(Def.m_Id);
+							else
+								m_aVisualCols[Section - 2].PushBack(Def.m_Id);
+							break;
+						}
+					}
+				}
+			}
+		}
+
+		// Garantizar que ningun bloque falte si el archivo quedo incompleto
+		for(const SAcBlockDef &Def : gs_aAcBlockDefs)
+		{
+			if(aSeen[Def.m_Id])
+				continue;
+			if(Def.m_Visual)
+				m_aVisualCols[Def.m_DefaultCol].PushBack(Def.m_Id);
+			else
+				m_aSettingsCols[Def.m_DefaultCol].PushBack(Def.m_Id);
+		}
+	}
+};
+
+static SAcBlockOrderState gs_AcBlockOrder;
+
+struct SAcReleaseUiCache
+{
+	uint32_t m_Revision = 0;
+	bool m_ShowPrereleases = false;
+	std::vector<int> m_vFilteredIndices;
+	std::vector<int> m_vActualToFiltered;
+	std::vector<std::string> m_vUpdaterLabels;
+	std::vector<const char *> m_vpUpdaterLabels;
+	std::vector<std::string> m_vNotesLabels;
+	std::vector<const char *> m_vpNotesLabels;
+
+	void EnsureUpdated(const CTClient &TClient, bool ShowPre, const char *pCurVer)
+	{
+		const uint32_t Rev = TClient.GetReleasesRevision();
+		if(m_Revision == Rev && m_ShowPrereleases == ShowPre)
+			return;
+
+		m_Revision = Rev;
+		m_ShowPrereleases = ShowPre;
+
+		const auto &vReleases = TClient.GetReleases();
+		const size_t Count = vReleases.size();
+
+		m_vFilteredIndices.clear();
+		m_vFilteredIndices.reserve(Count);
+		m_vActualToFiltered.assign(Count, -1);
+
+		m_vUpdaterLabels.clear();
+		m_vpUpdaterLabels.clear();
+		m_vUpdaterLabels.reserve(Count);
+		m_vpUpdaterLabels.reserve(Count);
+
+		m_vNotesLabels.clear();
+		m_vpNotesLabels.clear();
+		m_vNotesLabels.reserve(Count);
+		m_vpNotesLabels.reserve(Count);
+
+		bool FoundLatestOfficial = false;
+		for(size_t i = 0; i < Count; ++i)
+		{
+			const CAClientRelease &Item = vReleases[i];
+			if(!ShowPre && Item.m_IsPrerelease)
+				continue;
+
+			const int FilteredPos = (int)m_vFilteredIndices.size();
+			m_vFilteredIndices.push_back((int)i);
+			m_vActualToFiltered[i] = FilteredPos;
+
+			char aNoteLabel[96];
+			if(Item.m_IsPrerelease)
+			{
+				str_format(aNoteLabel, sizeof(aNoteLabel), "%s (Pre-release)", Item.m_aTag);
+			}
+			else if(!FoundLatestOfficial)
+			{
+				FoundLatestOfficial = true;
+				str_format(aNoteLabel, sizeof(aNoteLabel), "%s (Reciente)", Item.m_aTag);
+			}
+			else
+			{
+				str_copy(aNoteLabel, Item.m_aTag, sizeof(aNoteLabel));
+			}
+			m_vNotesLabels.emplace_back(aNoteLabel);
+
+			if(CTClient::IsSameVersionTag(Item.m_aTag, pCurVer))
+				str_append(aNoteLabel, " [Actual]", sizeof(aNoteLabel));
+			m_vUpdaterLabels.emplace_back(aNoteLabel);
+		}
+
+		for(const auto &Str : m_vUpdaterLabels)
+			m_vpUpdaterLabels.push_back(Str.c_str());
+		for(const auto &Str : m_vNotesLabels)
+			m_vpNotesLabels.push_back(Str.c_str());
+	}
+
+	int ResolveFilteredPos(CTClient &TClient, int &InOutActualIdx) const
+	{
+		if(m_vFilteredIndices.empty())
+			return -1;
+		int Pos = -1;
+		if(InOutActualIdx >= 0 && InOutActualIdx < (int)m_vActualToFiltered.size())
+			Pos = m_vActualToFiltered[InOutActualIdx];
+		if(Pos < 0)
+		{
+			Pos = 0;
+			InOutActualIdx = m_vFilteredIndices[0];
+			TClient.SetSelectedRelease(InOutActualIdx);
+		}
+		return Pos;
+	}
+};
+
+static SAcReleaseUiCache gs_AcReleaseUiCache;
+
+struct SAcNoteLine
+{
+	enum EKind
+	{
+		EMPTY = 0,
+		H2,
+		H3,
+		BULLET_SPLIT,
+		BULLET_PLAIN,
+		PARAGRAPH,
+	};
+
+	EKind m_Kind = EMPTY;
+	float m_Height = 0.0f;
+	float m_SpacingAfter = 0.0f;
+	float m_IndentOffset = 0.0f;
+	float m_TitleW = 0.0f;
+	float m_AvailableW = 0.0f;
+	std::string m_Title;
+	std::string m_Text;
+};
+
+struct SAcMarkdownNoteCache
+{
+	uint32_t m_Revision = 0;
+	int m_SelectedActual = -1;
+	float m_Width = -1.0f;
+	std::vector<SAcNoteLine> m_vLines;
+};
+
+static SAcMarkdownNoteCache gs_AcNoteCache;
+} // namespace
+
 void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 {
 	CUIRect Column, LeftView, RightView, Button, Label;
+
+	if(!gs_AcBlockOrder.m_Loaded)
+		gs_AcBlockOrder.Load(Storage());
 
 	static CScrollRegion s_ScrollRegionAc;
 	CScrollRegionParams ScrollParams;
@@ -6564,9 +7289,174 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 	MainView.VSplitRight(5.0f, &MainView, nullptr);
 	MainView.VSplitLeft(5.0f, nullptr, &MainView);
 
+	const bool VisualTab = (m_CurAClientTab == ACLIENT_TAB_HUD);
+	static bool s_ReorderBlocksMode = false;
+	static int s_DragBlockId = -1;
+	static bool s_PrevVisualTab = false;
+	static char s_BlockDragId = 0;
+	static CUIRect s_aPrevBlockRects[AC_BLK_COUNT] = {};
+	static bool s_aPrevBlockValid[AC_BLK_COUNT] = {};
+	CUIRect aCurBlockRects[AC_BLK_COUNT] = {};
+	bool aCurBlockValid[AC_BLK_COUNT] = {};
+
 	MainView.VSplitMid(&LeftView, &RightView, MarginBetweenViews);
 	LeftView.VSplitLeft(MarginSmall, nullptr, &LeftView);
 	RightView.VSplitRight(MarginSmall, &RightView, nullptr);
+	const float MidX = (LeftView.x + LeftView.w + RightView.x) * 0.5f;
+	const float ColTopY = LeftView.y;
+
+	SAcBlockCol *apCols = VisualTab ? gs_AcBlockOrder.m_aVisualCols : gs_AcBlockOrder.m_aSettingsCols;
+
+	if(s_PrevVisualTab != VisualTab)
+	{
+		s_PrevVisualTab = VisualTab;
+		s_DragBlockId = -1;
+		if(Ui()->ActiveItem() == &s_BlockDragId)
+			Ui()->SetActiveItem(nullptr);
+		s_SectionBoxesAc.clear();
+		std::fill(std::begin(s_aPrevBlockValid), std::end(s_aPrevBlockValid), false);
+	}
+
+	const float ScrollDeltaY = s_PrevScrollOffsetAc - ScrollOffset;
+	for(int i = 0; i < AC_BLK_COUNT; ++i)
+	{
+		if(s_aPrevBlockValid[i])
+			s_aPrevBlockRects[i].y -= ScrollDeltaY;
+	}
+
+	auto ComputeSectionBoxRect = [&](const CUIRect &Raw) -> CUIRect {
+		CUIRect Box = Raw;
+		const float Padding = MarginBetweenViews * 0.6666f;
+		Box.w += Padding;
+		Box.h += Padding;
+		Box.x -= Padding * 0.5f;
+		Box.y -= Padding * 0.5f;
+		if(Box.x < MainView.x + 1.0f)
+		{
+			const float Diff = (MainView.x + 1.0f) - Box.x;
+			Box.x += Diff;
+			Box.w -= Diff;
+		}
+		if(Box.x + Box.w > MainView.x + MainView.w - 1.0f)
+		{
+			Box.w = (MainView.x + MainView.w - 1.0f) - Box.x;
+		}
+		return Box;
+	};
+
+	auto ComputeDropTarget = [&](const CUIRect *pRects, const bool *pValid, int DragId, int &OutCol, int &OutPos, float &OutIndicatorY) {
+		OutCol = (Ui()->MouseX() < MidX) ? 0 : 1;
+		const SAcBlockCol &TargetColList = apCols[OutCol];
+		const float MouseY = Ui()->MouseY();
+
+		int aRemainingIds[AC_BLK_COUNT];
+		int RemainingCount = 0;
+		for(int i = 0; i < TargetColList.m_Count; ++i)
+		{
+			const int Id = TargetColList.m_aIds[i];
+			if(Id != DragId)
+				aRemainingIds[RemainingCount++] = Id;
+		}
+
+		if(RemainingCount == 0)
+		{
+			OutPos = 0;
+			OutIndicatorY = ColTopY + Margin * 0.5f;
+			return;
+		}
+
+		OutPos = RemainingCount;
+		for(int i = 0; i < RemainingCount; ++i)
+		{
+			const int Id = aRemainingIds[i];
+			if(!pValid[Id])
+				continue;
+			const float MidY = pRects[Id].y + pRects[Id].h * 0.5f;
+			if(MouseY < MidY)
+			{
+				OutPos = i;
+				break;
+			}
+		}
+
+		if(OutPos == 0)
+		{
+			const int FirstId = aRemainingIds[0];
+			OutIndicatorY = pValid[FirstId] ? (pRects[FirstId].y - 3.0f) : (ColTopY + 2.0f);
+		}
+		else if(OutPos >= RemainingCount)
+		{
+			const int LastId = aRemainingIds[RemainingCount - 1];
+			OutIndicatorY = pValid[LastId] ? (pRects[LastId].y + pRects[LastId].h + 3.0f) : (ColTopY + 2.0f);
+		}
+		else
+		{
+			const int PrevId = aRemainingIds[OutPos - 1];
+			const int NextId = aRemainingIds[OutPos];
+			if(pValid[PrevId] && pValid[NextId])
+				OutIndicatorY = ((pRects[PrevId].y + pRects[PrevId].h) + pRects[NextId].y) * 0.5f;
+			else if(pValid[NextId])
+				OutIndicatorY = pRects[NextId].y - 3.0f;
+			else
+				OutIndicatorY = ColTopY + 2.0f;
+		}
+	};
+
+	// Logica de arrastrar y soltar (O(1), acotado a <= 11 bloques por pestana)
+	if(!s_ReorderBlocksMode || Ui()->IsPopupOpen())
+	{
+		if(s_DragBlockId != -1)
+		{
+			s_DragBlockId = -1;
+			if(Ui()->ActiveItem() == &s_BlockDragId)
+				Ui()->SetActiveItem(nullptr);
+		}
+	}
+	else if(s_DragBlockId != -1)
+	{
+		if(Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+		{
+			s_DragBlockId = -1;
+			if(Ui()->ActiveItem() == &s_BlockDragId)
+				Ui()->SetActiveItem(nullptr);
+		}
+		else if(Ui()->MouseButton(0))
+		{
+			Ui()->SetActiveItem(&s_BlockDragId);
+			s_ScrollRegionAc.DoEdgeScrolling();
+		}
+		else
+		{
+			int TargetCol = 0;
+			int TargetPos = 0;
+			float DummyY = 0.0f;
+			ComputeDropTarget(s_aPrevBlockRects, s_aPrevBlockValid, s_DragBlockId, TargetCol, TargetPos, DummyY);
+			if(gs_AcBlockOrder.MoveBlock(VisualTab, s_DragBlockId, TargetCol, TargetPos))
+			{
+				gs_AcBlockOrder.Save(Storage());
+				s_SectionBoxesAc.clear();
+			}
+			s_DragBlockId = -1;
+			if(Ui()->ActiveItem() == &s_BlockDragId)
+				Ui()->SetActiveItem(nullptr);
+		}
+	}
+	else if(!s_ScrollRegionAc.Active() && Ui()->ActiveItem() == nullptr && Ui()->MouseInsideClip() && Ui()->MouseButtonClicked(0))
+	{
+		for(int c = 0; c < 2 && s_DragBlockId == -1; ++c)
+		{
+			for(int p = 0; p < apCols[c].m_Count; ++p)
+			{
+				const int Id = apCols[c].m_aIds[p];
+				if(Id >= 0 && Id < AC_BLK_COUNT && s_aPrevBlockValid[Id] && Ui()->MouseInside(&s_aPrevBlockRects[Id]))
+				{
+					s_DragBlockId = Id;
+					Ui()->SetActiveItem(&s_BlockDragId);
+					break;
+				}
+			}
+		}
+	}
 
 	for(CUIRect &Section : s_SectionBoxesAc)
 	{
@@ -6575,7 +7465,7 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		Section.h += Padding;
 		Section.x -= Padding * 0.5f;
 		Section.y -= Padding * 0.5f;
-		Section.y -= s_PrevScrollOffsetAc - ScrollOffset;
+		Section.y -= ScrollDeltaY;
 		if(Section.x < MainView.x + 1.0f)
 		{
 			float Diff = (MainView.x + 1.0f) - Section.x;
@@ -6586,7 +7476,7 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		{
 			Section.w = (MainView.x + MainView.w - 1.0f) - Section.x;
 		}
-		if(g_Config.m_AcModernUi)
+		if(IsStructuredUi() || g_Config.m_AcModernUi)
 		{
 			Section.Draw(GetColorBorder(0.40f), IGraphics::CORNER_ALL, 10.0f);
 			CUIRect Inner = Section;
@@ -6601,29 +7491,53 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 	s_PrevScrollOffsetAc = ScrollOffset;
 	s_SectionBoxesAc.clear();
 
-	// ***** Left Column: Gameplay, Network & Input ***** //
-	Column = LeftView;
-
-	const auto DoSplitHookMoveUI = [&](bool MsMode) {
-		Column.HSplitTop(MarginSmall, nullptr, &Column);
-		DoCheckboxWithHelp(&g_Config.m_AcInputSplitHookMove, TCLocalize("Decouple hook from A/D movement"), TCLocalize("Permite usar una prediccion distinta para el Hook y para el movimiento A/D."), &g_Config.m_AcInputSplitHookMove, &Column, LineSize);
-		if(g_Config.m_AcInputSplitHookMove)
+	auto DrawGripDots = [](const CUIRect &Area, ColorRGBA DotColor) {
+		const float StartX = Area.x + 4.0f;
+		const float MidY = Area.y + Area.h * 0.5f;
+		for(int c = 0; c < 2; ++c)
 		{
-			Column.HSplitTop(LineSize, &Button, &Column);
-			if(MsMode)
-				DoSliderWithScaledValue(&g_Config.m_AcFastInputHookAmount, &g_Config.m_AcFastInputHookAmount, &Button, TCLocalize("Hook offset"), 0, 40, 1, &CUi::ms_LinearScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE, "ms");
-			else
-				DoTickAmountSlider(&g_Config.m_AcTickInputHookAmount, &Button, TCLocalize("Hook offset"), 0, 3000);
+			for(int r = 0; r < 3; ++r)
+			{
+				CUIRect Dot = {StartX + c * 4.0f, MidY - 5.0f + r * 4.0f, 2.0f, 2.0f};
+				Dot.Draw(DotColor, IGraphics::CORNER_NONE, 0.0f);
+			}
 		}
 	};
 
-	const bool VisualTab = (m_CurAClientTab == ACLIENT_TAB_HUD);
+	auto RenderAcBlock = [&](int BlockId, CUIRect &Column, bool IsFirst) {
+		Column.HSplitTop(IsFirst ? Margin : MarginBetweenSections, nullptr, &Column);
+		s_SectionBoxesAc.push_back(Column);
 
-	if(!VisualTab)
-	{
-	// ***** Input (Fast Input & Prediction) ***** //
-	Column.HSplitTop(Margin, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		if(s_ReorderBlocksMode && BlockId >= 0 && BlockId < AC_BLK_COUNT)
+		{
+			CUIRect ReorderRow, GripArea, ReorderHint;
+			Column.HSplitTop(17.0f, &ReorderRow, &Column);
+			Column.HSplitTop(3.0f, nullptr, &Column);
+			const bool IsBeingDragged = (s_DragBlockId == BlockId);
+			ReorderRow.Draw(IsBeingDragged ? ColorRGBA(1.0f, 1.0f, 1.0f, 0.16f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.07f), IGraphics::CORNER_ALL, 4.0f);
+			ReorderRow.VSplitLeft(14.0f, &GripArea, &ReorderHint);
+			DrawGripDots(GripArea, IsBeingDragged ? ColorRGBA(1.0f, 1.0f, 1.0f, 0.95f) : ColorRGBA(0.80f, 0.84f, 0.92f, 0.85f));
+			TextRender()->TextColor(IsBeingDragged ? ColorRGBA(1.0f, 1.0f, 1.0f, 0.98f) : ColorRGBA(0.80f, 0.84f, 0.92f, 0.90f));
+			Ui()->DoLabel(&ReorderHint, IsBeingDragged ? TCLocalize("Soltando aqui...") : TCLocalize("Mantener clic y arrastrar"), 10.5f, TEXTALIGN_ML);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+		}
+
+		switch(BlockId)
+		{
+		case AC_BLK_INPUT:
+		{
+			const auto DoSplitHookMoveUI = [&](bool MsMode) {
+				Column.HSplitTop(MarginSmall, nullptr, &Column);
+				DoCheckboxWithHelp(&g_Config.m_AcInputSplitHookMove, TCLocalize("Decouple hook from A/D movement"), TCLocalize("Permite usar una prediccion distinta para el Hook y para el movimiento A/D."), &g_Config.m_AcInputSplitHookMove, &Column, LineSize);
+				if(g_Config.m_AcInputSplitHookMove)
+				{
+					Column.HSplitTop(LineSize, &Button, &Column);
+					if(MsMode)
+						DoSliderWithScaledValue(&g_Config.m_AcFastInputHookAmount, &g_Config.m_AcFastInputHookAmount, &Button, TCLocalize("Hook offset"), 1, 40, 1, &CUi::ms_LinearScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE, "ms");
+					else
+						DoTickAmountSlider(&g_Config.m_AcTickInputHookAmount, &Button, TCLocalize("Hook offset"), 0, 3000);
+				}
+			};
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Input"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -7150,10 +8064,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** Snap Tap (BestClient) ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_SNAP_TAP:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Snap Tap"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -7175,10 +8090,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** Network & Anti-Ping ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_NETWORK:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Network & Anti-Ping"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -7191,10 +8107,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** Fast Practice ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_FAST_PRACTICE:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Fast Practice"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -7232,10 +8149,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** FPS Booster / Optimizer ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_OPTIMIZER:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("FPS Booster & Optimizer"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -7297,13 +8215,69 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	DoCheckboxWithHelp(&g_Config.m_AcOptimizerHighPriority, TCLocalize("High process priority (Windows)"), TCLocalize("Automatically assigns High priority to DDNet in Windows to reduce background process micro-stutters."), &g_Config.m_AcOptimizerHighPriority, &Column, LineSize);
 	DoCheckboxWithHelp(&g_Config.m_AcOptimizerDiscordNormalPriority, TCLocalize("Discord normal priority (Windows)"), TCLocalize("Keeps Discord processes at Normal priority in Windows so Discord does not compete with DDNet for CPU."), &g_Config.m_AcOptimizerDiscordNormalPriority, &Column, LineSize);
+#if defined(CONF_FAMILY_WINDOWS)
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	Column.HSplitTop(LineSize, &Button, &Column);
+	{
+		CUIRect LabelRect, SegRect;
+		Button.VSplitRight(195.0f, &LabelRect, &SegRect);
+		Ui()->DoLabel(&LabelRect, TCLocalize("Timer Resolution (Windows)"), FontSize, TEXTALIGN_ML);
+
+		static CButtonContainer s_aTimerResBtns[3];
+		static const char *s_apTimerResNames[3] = {"Default", "1.0 ms", "Max 0.5ms"};
+		const float Spacing = 2.0f;
+		const float BtnWidth = (SegRect.w - Spacing * 2.0f) / 3.0f;
+		for(int i = 0; i < 3; ++i)
+		{
+			CUIRect SegBtn;
+			if(i < 2)
+			{
+				SegRect.VSplitLeft(BtnWidth, &SegBtn, &SegRect);
+				SegRect.VSplitLeft(Spacing, nullptr, &SegRect);
+			}
+			else
+				SegBtn = SegRect;
+
+			const int Corners = (i == 0) ? IGraphics::CORNER_L : ((i == 2) ? IGraphics::CORNER_R : IGraphics::CORNER_NONE);
+			if(DoButton_Menu(&s_aTimerResBtns[i], s_apTimerResNames[i], g_Config.m_AcTimerResolution == i, &SegBtn, BUTTONFLAG_LEFT, nullptr, Corners))
+				g_Config.m_AcTimerResolution = i;
+		}
+	}
+	Column.HSplitTop(15.0f, &Label, &Column);
+	{
+		GameClient()->m_AcOptimizer.RefreshTimerStatusIfNeeded();
+		char aTimerStatus[128];
+		if(GameClient()->m_AcOptimizer.HasTimerResolutionApi())
+		{
+			str_format(aTimerStatus, sizeof(aTimerStatus), "Actual: %.3f ms  |  Min: %.3f ms  |  Max: %.3f ms",
+				GameClient()->m_AcOptimizer.TimerCurrentMs(),
+				GameClient()->m_AcOptimizer.TimerMinMs(),
+				GameClient()->m_AcOptimizer.TimerMaxMs());
+		}
+		else
+		{
+			str_copy(aTimerStatus, TCLocalize("API de resolucion de timer no disponible"));
+		}
+
+		if(GameClient()->m_AcOptimizer.IsTimerResolutionActive())
+			TextRender()->TextColor(0.40f, 0.90f, 0.55f, 1.0f);
+		else
+			TextRender()->TextColor(0.70f, 0.72f, 0.76f, 0.90f);
+		Ui()->DoLabel(&Label, aTimerStatus, 10.5f, TEXTALIGN_ML);
+		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+#endif
+	DoCheckboxWithHelp(&g_Config.m_AcMenuPacing, TCLocalize("Menu FPS Pacing (ahorro CPU en menus)"), TCLocalize("Limita los FPS en menus sin partida a la tasa del monitor (30 FPS desenfocado, 0 FPS minimizado)."), &g_Config.m_AcMenuPacing, &Column, LineSize);
+	DoCheckboxWithHelp(&g_Config.m_AcDdnetFiles, TCLocalize("Leer carpeta DDNet (solo lectura)"), TCLocalize("Monta la carpeta de DDNet al final en modo solo lectura para compartir skins, assets, mapas y demos (requiere reiniciar)."), &g_Config.m_AcDdnetFiles, &Column, LineSize);
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** Skin Stealer ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_SKIN_STEALER:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Skin Stealer"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -7336,13 +8310,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
-	}
+		}
+		break;
 
-	else
-	{
-	// ***** Overlay RaceStats ***** //
-	Column.HSplitTop(Margin, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_OVERLAY_HUD:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Overlay & HUD Editor"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -7494,6 +8466,119 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 	DoCheckboxWithHelp(&g_Config.m_AcMiniStatboardShowTees, TCLocalize("Show player skins (Mini Tees)"), TCLocalize("Shows mini tees next to each player name in the stats overlay."), &g_Config.m_AcMiniStatboardShowTees, &Column, LineSize);
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
+	DoCheckboxWithHelp(&g_Config.m_AcMiniStatboardCustomFilter, TCLocalize("Mostrar solo jugadores elegidos (Personalizado)"), TCLocalize("Muestra unicamente tus estadisticas y las de los jugadores que tildes abajo en el overlay de Race Stats."), &g_Config.m_AcMiniStatboardCustomFilter, &Column, LineSize);
+	if(g_Config.m_AcMiniStatboardCustomFilter)
+	{
+		CRaceStats &RaceStats = GameClient()->m_RaceStats;
+		RaceStats.SyncCustomFilterFromConfig();
+
+		Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+		Column.HSplitTop(15.0f, &Label, &Column);
+		TextRender()->TextColor(0.75f, 0.85f, 0.95f, 0.95f);
+		Ui()->DoLabel(&Label, TCLocalize("Siempre te incluye a vos. Tilda a los jugadores a mostrar:"), 11.5f, TEXTALIGN_ML);
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+
+		const bool InServer = (Client()->State() == IClient::STATE_ONLINE || Client()->State() == IClient::STATE_DEMOPLAYBACK);
+		int LocalId = GameClient()->m_Snap.m_LocalClientId;
+		int aOnlineIds[MAX_CLIENTS];
+		int NumOnline = 0;
+		if(InServer)
+		{
+			for(int i = 0; i < MAX_CLIENTS; ++i)
+			{
+				if(i == LocalId || !GameClient()->m_Snap.m_apPlayerInfos[i] || GameClient()->m_aClients[i].m_aName[0] == '\0')
+					continue;
+				aOnlineIds[NumOnline++] = i;
+			}
+			std::sort(aOnlineIds, aOnlineIds + NumOnline, [&](int A, int B) {
+				return str_comp_nocase(GameClient()->m_aClients[A].m_aName, GameClient()->m_aClients[B].m_aName) < 0;
+			});
+		}
+
+		static char s_aOnlineCheckIds[MAX_CLIENTS];
+		for(int idx = 0; idx < NumOnline; idx += 2)
+		{
+			CUIRect RowRect, LeftCol, RightCol;
+			Column.HSplitTop(LineSize, &RowRect, &Column);
+			RowRect.VSplitMid(&LeftCol, &RightCol, MarginSmall);
+
+			for(int c = 0; c < 2 && (idx + c) < NumOnline; ++c)
+			{
+				const int CID = aOnlineIds[idx + c];
+				const char *pName = GameClient()->m_aClients[CID].m_aName;
+				const bool Checked = RaceStats.IsPlayerInCustomFilter(pName);
+				CUIRect &TargetRect = (c == 0) ? LeftCol : RightCol;
+				if(DoButton_CheckBox(&s_aOnlineCheckIds[idx + c], pName, Checked ? 1 : 0, &TargetRect))
+					RaceStats.TogglePlayerInCustomFilter(pName);
+			}
+		}
+
+		// Mostrar nombres guardados que no estan conectados actualmente
+		static char s_aOfflineCheckIds[MAX_CLIENTS];
+		int ShownOffline = 0;
+		const int SavedCount = RaceStats.GetCustomFilterCount();
+		for(int s = 0; s < SavedCount && s < MAX_CLIENTS; ++s)
+		{
+			const char *pSavedName = RaceStats.GetCustomFilterName(s);
+			bool IsOnline = false;
+			for(int k = 0; k < NumOnline; ++k)
+			{
+				if(str_comp_nocase(GameClient()->m_aClients[aOnlineIds[k]].m_aName, pSavedName) == 0)
+				{
+					IsOnline = true;
+					break;
+				}
+			}
+			if(IsOnline)
+				continue;
+
+			CUIRect OffRow;
+			Column.HSplitTop(LineSize, &OffRow, &Column);
+			char aLabel[MAX_NAME_LENGTH + 16];
+			str_format(aLabel, sizeof(aLabel), "%s (offline)", pSavedName);
+			if(DoButton_CheckBox(&s_aOfflineCheckIds[ShownOffline], aLabel, 1, &OffRow))
+				RaceStats.TogglePlayerInCustomFilter(pSavedName);
+			++ShownOffline;
+		}
+
+		if(NumOnline == 0 && ShownOffline == 0)
+		{
+			Column.HSplitTop(15.0f, &Label, &Column);
+			TextRender()->TextColor(0.72f, 0.74f, 0.78f, 0.90f);
+			Ui()->DoLabel(&Label, TCLocalize("Conectate a un servidor para tildar jugadores, o agrega un nombre:"), 11.0f, TEXTALIGN_ML);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+		}
+
+		// Agregar jugador manualmente por nombre (ej: "lucas") o limpiar lista
+		Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+		CUIRect AddRow, InputRect, BtnAdd, BtnClear;
+		Column.HSplitTop(LineSize, &AddRow, &Column);
+		AddRow.VSplitRight(116.0f, &InputRect, &BtnAdd);
+		InputRect.VSplitRight(4.0f, &InputRect, nullptr);
+		BtnAdd.VSplitMid(&BtnAdd, &BtnClear, 3.0f);
+
+		static CLineInputBuffered<MAX_NAME_LENGTH> s_StatFilterAddInput;
+		if(s_StatFilterAddInput.IsEmpty())
+			s_StatFilterAddInput.SetEmptyText(TCLocalize("Nombre (ej: lucas)"));
+		Ui()->DoEditBox(&s_StatFilterAddInput, &InputRect, 12.0f);
+
+		static CButtonContainer s_BtnAddStatFilter, s_BtnClearStatFilter;
+		if(DoButton_Menu(&s_BtnAddStatFilter, TCLocalize("Agregar"), 0, &BtnAdd, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f))
+		{
+			const char *pEntered = str_skip_whitespaces_const(s_StatFilterAddInput.GetString());
+			if(pEntered[0] != '\0')
+			{
+				RaceStats.AddPlayerToCustomFilter(pEntered);
+				s_StatFilterAddInput.Clear();
+			}
+		}
+		if(DoButton_Menu(&s_BtnClearStatFilter, TCLocalize("Limpiar"), 0, &BtnClear, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f))
+		{
+			RaceStats.ClearCustomFilter();
+		}
+	}
+
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	{
 		CUIRect ActionRow, BtnSave, BtnReset;
 		Column.HSplitTop(LineSize + 4.0f, &ActionRow, &Column);
@@ -7506,10 +8591,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 	}
 
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** Music Player (HUD + ESC Controls) ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_MUSIC_PLAYER:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	{
 		CUIRect MusicHeaderLabel, MusicResetBtn;
@@ -7891,10 +8977,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** Bloque: Keystrokes (Teclado + Mouse) ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_KEYSTROKES:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	{
 		CUIRect HeaderLabel = Label;
@@ -8011,10 +9098,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** Modo Foco (Focus Mode) ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_FOCUS_MODE:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Modo Foco (Focus Mode)"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -8043,17 +9131,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
-	}
+		}
+		break;
 
-	// ***** Right Column ***** //
-	LeftView = Column;
-	Column = RightView;
-
-	if(!VisualTab)
-	{
-	// ***** Chat & Client Messages (Echo) ***** //
-	Column.HSplitTop(Margin, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_CHAT_ECHO:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Chat & Client Messages (Echo)"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -8097,10 +9179,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** Auto Team Lock ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_AUTO_TEAM_LOCK:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Auto Team Lock & Invites"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -8147,10 +9230,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** Background Alerts (Tabbed out) ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_BG_ALERTS:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Background Alerts (Tabbed out)"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -8186,10 +9270,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** Voice Chat (Team) ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_VOICE_CHAT:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	{
 		CUIRect VoiceHeaderLabel = Label;
@@ -8632,10 +9717,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** Sound Packs (Temas de Sonido) ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_SOUND_PACKS:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Sound Packs (Temas de Sonido)"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -8732,13 +9818,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
-	}
+		}
+		break;
 
-	else
-	{
-	// ***** Hook Glow & Bloque Hookeado ***** //
-	Column.HSplitTop(Margin, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_HOOK_GLOW:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	CUIRect HeaderLabel = Label;
 	CUIRect BetaBadge;
@@ -8788,10 +9872,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** Hitbox Real (BestClient) ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_REAL_HITBOX:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Hitbox Real"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -8805,34 +9890,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** AClient Theme & UI ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
-	Column.HSplitTop(HeadlineHeight, &Label, &Column);
-	Ui()->DoLabel(&Label, TCLocalize("AClient Theme & UI"), HeadlineFontSize, TEXTALIGN_ML);
-	Column.HSplitTop(MarginSmall, nullptr, &Column);
-
-	DoCheckboxWithHelp(&g_Config.m_AcModernUi, TCLocalize("Modern Dark-Glass & Accent Hover"), TCLocalize("Estilo estetico moderno oscuro con transparencias y acentos personalizables."), &g_Config.m_AcModernUi, &Column, LineSize);
-
-	static CButtonContainer s_ColorXReset;
-	DoLine_ColorPicker(&s_ColorXReset, LineSize, 12.0f, MarginSmall, &Column, TCLocalize("Color de la X (ON / OFF)"), (unsigned int *)&g_Config.m_AcColorX, color_cast<ColorRGBA>(ColorHSLA(12050856)), false);
-
-	static CButtonContainer s_ColorBorderReset;
-	DoLine_ColorPicker(&s_ColorBorderReset, LineSize, 12.0f, MarginSmall, &Column, TCLocalize("Color del borde"), (unsigned int *)&g_Config.m_AcColorBorder, color_cast<ColorRGBA>(ColorHSLA(12050856)), false);
-
-	static CButtonContainer s_ColorBgReset;
-	DoLine_ColorPicker(&s_ColorBgReset, LineSize, 12.0f, MarginSmall, &Column, TCLocalize("Color del fondo"), (unsigned int *)&g_Config.m_AcColorBg, color_cast<ColorRGBA>(ColorHSLA(3215086858, true)), false, nullptr, true);
-
-	static CButtonContainer s_ColorDetailsReset;
-	DoLine_ColorPicker(&s_ColorDetailsReset, LineSize, 12.0f, MarginSmall, &Column, TCLocalize("Color detalles"), (unsigned int *)&g_Config.m_AcColorDetails, color_cast<ColorRGBA>(ColorHSLA(12050856)), false);
-
-	Column.HSplitTop(MarginSmall, nullptr, &Column);
-	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
-
-	// ***** Custom Aspect Ratio & Black Bars ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_ASPECT_RATIO:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Relacion de Aspecto / Pantalla"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -8916,10 +9978,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** Bloque: Gradientes de Texto ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_TEXT_GRADIENTS:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Gradientes de Texto"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -8995,10 +10058,11 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
 
-	// ***** Bloque: Fondos Multimedia (Menu & In-Game) ***** //
-	Column.HSplitTop(MarginBetweenSections, nullptr, &Column);
-	s_SectionBoxesAc.push_back(Column);
+		case AC_BLK_MEDIA_BG:
+		{
 	Column.HSplitTop(HeadlineHeight, &Label, &Column);
 	Ui()->DoLabel(&Label, TCLocalize("Fondos Multimedia"), HeadlineFontSize, TEXTALIGN_ML);
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -9166,13 +10230,239 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
+
+		case AC_BLK_TEE_FINISH:
+		{
+	Column.HSplitTop(HeadlineHeight, &Label, &Column);
+	Ui()->DoLabel(&Label, TCLocalize("Acabado de Tees"), HeadlineFontSize, TEXTALIGN_ML);
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+
+	// Vista previa en vivo del tee actual
+	{
+		CUIRect PreviewBox;
+		Column.HSplitTop(44.0f, &PreviewBox, &Column);
+		PreviewBox.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f), IGraphics::CORNER_ALL, 6.0f);
+
+		CTeeRenderInfo PreviewInfo;
+		const CSkin *pPreviewSkin = GameClient()->m_Skins.Find(g_Config.m_ClPlayerSkin);
+		PreviewInfo.m_OriginalRenderSkin = pPreviewSkin->m_OriginalSkin;
+		PreviewInfo.m_ColorableRenderSkin = pPreviewSkin->m_ColorableSkin;
+		PreviewInfo.m_SkinMetrics = pPreviewSkin->m_Metrics;
+		PreviewInfo.m_CustomColoredSkin = g_Config.m_ClPlayerUseCustomColor != 0;
+		if(PreviewInfo.m_CustomColoredSkin)
+		{
+			PreviewInfo.m_ColorBody = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClPlayerColorBody).UnclampLighting(ColorHSLA::DARKEST_LGT));
+			PreviewInfo.m_ColorFeet = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClPlayerColorFeet).UnclampLighting(ColorHSLA::DARKEST_LGT));
+		}
+		else
+		{
+			PreviewInfo.m_ColorBody = ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f);
+			PreviewInfo.m_ColorFeet = ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f);
+		}
+		PreviewInfo.m_Size = 36.0f;
+
+		const CAnimState *pIdle = CAnimState::GetIdle();
+		vec2 OffsetToMid;
+		CRenderTools::GetRenderTeeOffsetToRenderedTee(pIdle, &PreviewInfo, OffsetToMid);
+		const vec2 TeePos(PreviewBox.x + 34.0f, PreviewBox.y + PreviewBox.h * 0.5f + OffsetToMid.y);
+		RenderTools()->RenderTee(pIdle, &PreviewInfo, EMOTE_NORMAL, vec2(1.0f, 0.0f), TeePos, 1.0f, g_Config.m_AcTeeFinishTarget != 1);
+
+		CUIRect PreviewDesc = PreviewBox;
+		PreviewDesc.VSplitLeft(64.0f, nullptr, &PreviewDesc);
+		static const char *s_apFinishDescs[6] = {
+			"Sin efecto visual (colores originales)",
+			"Pastel: tonos suaves y claros",
+			"Brilloso: color vivo + reflejo glossy",
+			"Metalico: contraste cromado con brillo",
+			"Neon: saturacion intensa + resplandor",
+			"Mate: acabado suave sin brillos",
+		};
+		const int ModeIdx = std::clamp((int)g_Config.m_AcTeeFinishMode, 0, 5);
+		TextRender()->TextColor(0.82f, 0.85f, 0.90f, 0.95f);
+		Ui()->DoLabel(&PreviewDesc, TCLocalize(s_apFinishDescs[ModeIdx]), 11.5f, TEXTALIGN_ML);
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+	}
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+
+	// 6 modos en 2 filas de 3 botones
+	{
+		static CButtonContainer s_aTeeFinishModeBtns[6];
+		static const char *s_apTeeFinishNames[6] = {
+			"Off", "Pastel", "Brilloso",
+			"Metalico", "Neon", "Mate"
+		};
+		for(int Row = 0; Row < 2; ++Row)
+		{
+			CUIRect ModeRow;
+			Column.HSplitTop(LineSize, &ModeRow, &Column);
+			const float Gap = 3.0f;
+			const float BtnW = (ModeRow.w - Gap * 2.0f) / 3.0f;
+			for(int c = 0; c < 3; ++c)
+			{
+				const int Idx = Row * 3 + c;
+				CUIRect ModeBtn;
+				if(c < 2)
+				{
+					ModeRow.VSplitLeft(BtnW, &ModeBtn, &ModeRow);
+					ModeRow.VSplitLeft(Gap, nullptr, &ModeRow);
+				}
+				else
+					ModeBtn = ModeRow;
+
+				const int Corners = (c == 0) ? IGraphics::CORNER_L : ((c == 2) ? IGraphics::CORNER_R : IGraphics::CORNER_NONE);
+				if(DoButton_Menu(&s_aTeeFinishModeBtns[Idx], TCLocalize(s_apTeeFinishNames[Idx]), g_Config.m_AcTeeFinishMode == Idx, &ModeBtn, BUTTONFLAG_LEFT, nullptr, Corners))
+					g_Config.m_AcTeeFinishMode = Idx;
+			}
+			if(Row == 0)
+				Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+		}
 	}
 
+	if(g_Config.m_AcTeeFinishMode > 0)
+	{
+		Column.HSplitTop(MarginSmall, nullptr, &Column);
+		Column.HSplitTop(LineSize, &Button, &Column);
+		Ui()->DoScrollbarOption(&g_Config.m_AcTeeFinishStrength, &g_Config.m_AcTeeFinishStrength, &Button, TCLocalize("Intensidad"), 10, 100, &CUi::ms_LinearScrollbarScale, 0, "%");
+
+		Column.HSplitTop(MarginSmall, nullptr, &Column);
+		Column.HSplitTop(LineSize, &Button, &Column);
+		{
+			CUIRect TargetLbl, TargetSeg;
+			Button.VSplitLeft(90.0f, &TargetLbl, &TargetSeg);
+			Ui()->DoLabel(&TargetLbl, TCLocalize("Aplicar a:"), FontSize, TEXTALIGN_ML);
+
+			static CButtonContainer s_aTeeFinishTargetBtns[3];
+			static const char *s_apTargetNames[3] = {"Solo yo", "Otros", "Todos"};
+			const float Gap = 2.0f;
+			const float BtnW = (TargetSeg.w - Gap * 2.0f) / 3.0f;
+			for(int c = 0; c < 3; ++c)
+			{
+				CUIRect TBtn;
+				if(c < 2)
+				{
+					TargetSeg.VSplitLeft(BtnW, &TBtn, &TargetSeg);
+					TargetSeg.VSplitLeft(Gap, nullptr, &TargetSeg);
+				}
+				else
+					TBtn = TargetSeg;
+
+				const int Corners = (c == 0) ? IGraphics::CORNER_L : ((c == 2) ? IGraphics::CORNER_R : IGraphics::CORNER_NONE);
+				if(DoButton_Menu(&s_aTeeFinishTargetBtns[c], TCLocalize(s_apTargetNames[c]), g_Config.m_AcTeeFinishTarget == c, &TBtn, BUTTONFLAG_LEFT, nullptr, Corners))
+					g_Config.m_AcTeeFinishTarget = c;
+			}
+		}
+
+		if(g_Config.m_AcTeeFinishMode >= 2 && g_Config.m_AcTeeFinishMode <= 4)
+		{
+			DoCheckboxWithHelp(&g_Config.m_AcTeeFinishAnim, TCLocalize("Brillo especular animado"), TCLocalize("Mueve suavemente el reflejo luminoso/metalico sobre el cuerpo del Tee."), &g_Config.m_AcTeeFinishAnim, &Column, LineSize);
+		}
+	}
+
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
+		}
+
+		if(BlockId >= 0 && BlockId < AC_BLK_COUNT)
+		{
+			const CUIRect CardRect = ComputeSectionBoxRect(s_SectionBoxesAc.back());
+			aCurBlockRects[BlockId] = CardRect;
+			aCurBlockValid[BlockId] = true;
+
+			if(s_ReorderBlocksMode)
+			{
+				if(s_DragBlockId == BlockId)
+				{
+					CardRect.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.45f), IGraphics::CORNER_ALL, 10.0f);
+					CardRect.DrawOutline(IsStructuredUi() ? GetActiveTheme().m_Accent : ColorRGBA(0.45f, 0.88f, 1.0f, 0.70f));
+				}
+				else if(s_DragBlockId == -1 && Ui()->MouseInsideClip() && Ui()->MouseInside(&CardRect))
+				{
+					CardRect.DrawOutline(IsStructuredUi() ? GetActiveTheme().m_BorderStrong.WithAlpha(0.55f) : ColorRGBA(0.55f, 0.85f, 1.0f, 0.40f));
+				}
+			}
+		}
+	};
+
+	Column = LeftView;
+	for(int i = 0; i < apCols[0].m_Count; ++i)
+		RenderAcBlock(apCols[0].m_aIds[i], Column, i == 0);
+	LeftView = Column;
+
+	Column = RightView;
+	for(int i = 0; i < apCols[1].m_Count; ++i)
+		RenderAcBlock(apCols[1].m_aIds[i], Column, i == 0);
 	RightView = Column;
+
+	for(int i = 0; i < AC_BLK_COUNT; ++i)
+	{
+		s_aPrevBlockRects[i] = aCurBlockRects[i];
+		s_aPrevBlockValid[i] = aCurBlockValid[i];
+	}
+
+	// Barra de ordenacion ubicada al final de los bloques ordenables (encima de Configuraciones de jugadores)
+	{
+		CUIRect OrderBarSection;
+		OrderBarSection.x = LeftView.x;
+		OrderBarSection.y = std::max(LeftView.y, RightView.y) + MarginBetweenSections;
+		OrderBarSection.w = (RightView.x + RightView.w) - LeftView.x;
+		OrderBarSection.h = LineSize + MarginSmall * 2.0f;
+
+		s_SectionBoxesAc.push_back(OrderBarSection);
+
+		CUIRect OrderBar = OrderBarSection;
+		OrderBar.HMargin(MarginSmall, &OrderBar);
+		OrderBar.VSplitLeft(MarginSmall, nullptr, &OrderBar);
+		OrderBar.VSplitRight(MarginSmall, &OrderBar, nullptr);
+
+		CUIRect OrderBtn, ResetOrderBtn;
+		OrderBar.VSplitRight(140.0f, &OrderBar, &OrderBtn);
+		if(s_ReorderBlocksMode)
+		{
+			OrderBar.VSplitRight(6.0f, &OrderBar, nullptr);
+			OrderBar.VSplitRight(136.0f, &OrderBar, &ResetOrderBtn);
+			static CButtonContainer s_BtnResetBlockOrder;
+			if(DoButton_Menu(&s_BtnResetBlockOrder, TCLocalize("Restablecer orden"), 0, &ResetOrderBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f))
+			{
+				s_DragBlockId = -1;
+				if(Ui()->ActiveItem() == &s_BlockDragId)
+					Ui()->SetActiveItem(nullptr);
+				gs_AcBlockOrder.ResetDefaults(!VisualTab, VisualTab);
+				gs_AcBlockOrder.Save(Storage());
+				s_SectionBoxesAc.clear();
+			}
+			OrderBar.VSplitRight(8.0f, &OrderBar, nullptr);
+			TextRender()->TextColor(IsStructuredUi() ? GetActiveTheme().m_Accent : ColorRGBA(0.75f, 0.85f, 1.0f, 0.95f));
+			Ui()->DoLabel(&OrderBar, TCLocalize("Manten clic izquierdo en un bloque y arrastralo (ac_orden.txt)"), 11.5f, TEXTALIGN_ML);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+		}
+		else
+		{
+			OrderBar.VSplitRight(8.0f, &OrderBar, nullptr);
+			TextRender()->TextColor(0.68f, 0.72f, 0.80f, 0.85f);
+			Ui()->DoLabel(&OrderBar, TCLocalize("Personaliza el orden de los bloques superiores (ac_orden.txt)"), 11.5f, TEXTALIGN_ML);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+		}
+
+		static CButtonContainer s_BtnToggleReorder;
+		if(DoButton_Menu(&s_BtnToggleReorder, s_ReorderBlocksMode ? TCLocalize("Listo") : TCLocalize("Ordenar bloques"), s_ReorderBlocksMode ? 1 : 0, &OrderBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f))
+		{
+			s_ReorderBlocksMode = !s_ReorderBlocksMode;
+			s_DragBlockId = -1;
+			if(Ui()->ActiveItem() == &s_BlockDragId)
+				Ui()->SetActiveItem(nullptr);
+		}
+
+		LeftView.y = OrderBarSection.y + OrderBarSection.h;
+		RightView.y = OrderBarSection.y + OrderBarSection.h;
+	}
 
 	if(!VisualTab)
 	{
-	// ***** Bloque: Configuraciones de jugadores ***** //
+	// ***** Bloque fijo: Configuraciones de jugadores (no ordenable hacia abajo) ***** //
 	{
 		CUIRect ConfigSyncSection;
 		ConfigSyncSection.x = LeftView.x;
@@ -9189,77 +10479,21 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		RightView.y = ConfigSyncSection.y + UsedHeight + MarginSmall;
 	}
 
-	// ***** Bloque: Actualizador Integrado de AClient ***** //
+	// ***** Bloque: Actualizador y Selector de Versiones de AClient ***** //
 	CUIRect UpdateSection;
 	UpdateSection.x = LeftView.x;
 	UpdateSection.y = std::max(LeftView.y, RightView.y) + MarginBetweenSections;
 	UpdateSection.w = (RightView.x + RightView.w) - LeftView.x;
-	UpdateSection.h = 75.0f;
+	UpdateSection.h = 120.0f;
 
 	s_SectionBoxesAc.push_back(UpdateSection);
 
-	UpdateSection.HSplitTop(HeadlineHeight, &Label, &UpdateSection);
-	Ui()->DoLabel(&Label, TCLocalize("AClient In-Game Auto-Updater"), HeadlineFontSize, TEXTALIGN_ML);
-	UpdateSection.HSplitTop(MarginSmall, nullptr, &UpdateSection);
+	const float UpdaterUsedHeight = RenderAClientUpdaterPanel(UpdateSection, false, nullptr);
 
-	CUIRect StatusLine, ActionBtn;
-	UpdateSection.HSplitTop(LineSize * 1.5f, &StatusLine, &UpdateSection);
-	StatusLine.VSplitRight(140.0f, &StatusLine, &ActionBtn);
+	s_SectionBoxesAc.back().h = UpdaterUsedHeight + MarginSmall;
 
-	const auto UpState = GameClient()->m_TClient.GetUpdateState();
-	const char *pCurVer = ACLIENT_VERSION;
-	const char *pLatVer = GameClient()->m_TClient.GetLatestVersion();
-
-	char aStatusText[256];
-	if(UpState == CTClient::UPDATE_STATE_AVAILABLE)
-	{
-		str_format(aStatusText, sizeof(aStatusText), "Nueva version disponible: %s (Instalada: %s)", pLatVer, pCurVer);
-		TextRender()->TextColor(0.4f, 0.95f, 0.4f, 1.0f);
-		static CButtonContainer s_BtnUpdateAc;
-		if(DoButton_Menu(&s_BtnUpdateAc, TCLocalize("Actualizar ahora"), 0, &ActionBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.0f, 0.45f, 0.85f, 0.6f)))
-		{
-			GameClient()->m_TClient.InitiateUpdate();
-		}
-	}
-	else if(UpState == CTClient::UPDATE_STATE_DOWNLOADING)
-	{
-		int Pct = GameClient()->m_TClient.GetUpdatePercent();
-		str_format(aStatusText, sizeof(aStatusText), "Descargando DDNet.exe: %d%%", Pct);
-		TextRender()->TextColor(0.4f, 0.8f, 1.0f, 1.0f);
-		Ui()->RenderProgressBar(ActionBtn, Pct / 100.0f);
-	}
-	else if(UpState == CTClient::UPDATE_STATE_NEED_RESTART)
-	{
-		str_copy(aStatusText, "Actualizacion descargada. Reinicie para aplicar.", sizeof(aStatusText));
-		TextRender()->TextColor(0.3f, 1.0f, 0.3f, 1.0f);
-		static CButtonContainer s_BtnRestartAc;
-		if(DoButton_Menu(&s_BtnRestartAc, TCLocalize("Reiniciar"), 0, &ActionBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.2f, 0.75f, 0.2f, 0.6f)))
-		{
-			Client()->Restart();
-		}
-	}
-	else if(UpState == CTClient::UPDATE_STATE_CHECKING)
-	{
-		str_copy(aStatusText, "Comprobando ultima version en GitHub Releases...", sizeof(aStatusText));
-		TextRender()->TextColor(0.7f, 0.85f, 1.0f, 1.0f);
-	}
-	else
-	{
-		str_format(aStatusText, sizeof(aStatusText), "AClient v%s (Cliente al dia)", pCurVer);
-		TextRender()->TextColor(0.85f, 0.88f, 0.95f, 1.0f);
-		static CButtonContainer s_BtnCheckAc;
-		if(DoButton_Menu(&s_BtnCheckAc, TCLocalize("Buscar ahora"), 0, &ActionBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)))
-		{
-			GameClient()->m_TClient.FetchTClientInfo(true);
-		}
-	}
-	Ui()->DoLabel(&StatusLine, aStatusText, 13.0f, TEXTALIGN_ML);
-	TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
-
-	s_SectionBoxesAc.back().h = UpdateSection.y - s_SectionBoxesAc.back().y + MarginSmall;
-
-	LeftView.y = UpdateSection.y + MarginSmall;
-	RightView.y = UpdateSection.y + MarginSmall;
+	LeftView.y = UpdateSection.y + UpdaterUsedHeight + MarginSmall;
+	RightView.y = UpdateSection.y + UpdaterUsedHeight + MarginSmall;
 
 	// ***** Bloque Inferior: Noticias y Novedades de Versiones ***** //
 	CUIRect BottomWhatsNew;
@@ -9277,9 +10511,9 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 	BottomWhatsNew.HSplitTop(MarginSmall, nullptr, &BottomWhatsNew);
 
 	const auto &vReleases = GameClient()->m_TClient.GetReleases();
-	int CurSelected = GameClient()->m_TClient.GetSelectedRelease();
-	if(CurSelected < 0 || CurSelected >= (int)vReleases.size())
-		CurSelected = 0;
+	const bool ShowPreReleases = g_Config.m_AcUpdaterShowPrereleases != 0;
+	gs_AcReleaseUiCache.EnsureUpdated(GameClient()->m_TClient, ShowPreReleases, ACLIENT_VERSION);
+	const auto &vVisibleNoteIndices = gs_AcReleaseUiCache.m_vFilteredIndices;
 
 	if(vReleases.empty())
 	{
@@ -9289,39 +10523,22 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		Ui()->DoLabel(&EmptyRect, TCLocalize("Obteniendo versiones desde GitHub Releases..."), 12.0f, TEXTALIGN_ML);
 		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
+	else if(vVisibleNoteIndices.empty())
+	{
+		CUIRect EmptyRect;
+		BottomWhatsNew.HSplitTop(22.0f, &EmptyRect, &BottomWhatsNew);
+		TextRender()->TextColor(0.75f, 0.75f, 0.85f, 0.9f);
+		Ui()->DoLabel(&EmptyRect, TCLocalize("No hay versiones disponibles con el filtro actual."), 12.0f, TEXTALIGN_ML);
+		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
 	else
 	{
-		static std::vector<std::string> s_vReleaseNames;
-		static std::vector<const char *> s_vpReleaseNames;
+		int CurSelectedActual = GameClient()->m_TClient.GetSelectedRelease();
+		int CurFilteredPos = gs_AcReleaseUiCache.ResolveFilteredPos(GameClient()->m_TClient, CurSelectedActual);
+
 		static CUi::SDropDownState s_ReleaseDropDownState;
 		static CScrollRegion s_ReleaseDropDownScrollRegion;
 		s_ReleaseDropDownState.m_SelectionPopupContext.m_pScrollRegion = &s_ReleaseDropDownScrollRegion;
-
-		s_vReleaseNames.clear();
-		s_vpReleaseNames.clear();
-		s_vReleaseNames.reserve(vReleases.size());
-		s_vpReleaseNames.reserve(vReleases.size());
-		bool FoundLatestOfficial = false;
-		for(size_t i = 0; i < vReleases.size(); ++i)
-		{
-			char aTabLabel[64];
-			if(vReleases[i].m_IsPrerelease)
-			{
-				str_format(aTabLabel, sizeof(aTabLabel), "%s (Pre-release)", vReleases[i].m_aTag);
-			}
-			else if(!FoundLatestOfficial)
-			{
-				FoundLatestOfficial = true;
-				str_format(aTabLabel, sizeof(aTabLabel), "%s (Reciente)", vReleases[i].m_aTag);
-			}
-			else
-			{
-				str_copy(aTabLabel, vReleases[i].m_aTag, sizeof(aTabLabel));
-			}
-			s_vReleaseNames.emplace_back(aTabLabel);
-		}
-		for(const auto &Str : s_vReleaseNames) 
-			s_vpReleaseNames.push_back(Str.c_str());
 
 		// Fila del dropdown selector de versiones
 		CUIRect VersionSelectRow;
@@ -9329,19 +10546,20 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 		CUIRect VerLabel, DropDownRect, DateRect;
 		VersionSelectRow.VSplitLeft(140.0f, &VerLabel, &VersionSelectRow);
-		VersionSelectRow.VSplitLeft(200.0f, &DropDownRect, &VersionSelectRow);
+		VersionSelectRow.VSplitLeft(220.0f, &DropDownRect, &VersionSelectRow);
 		VersionSelectRow.VSplitRight(160.0f, &VersionSelectRow, &DateRect);
 
 		Ui()->DoLabel(&VerLabel, TCLocalize("Seleccionar versión:"), 12.0f, TEXTALIGN_ML);
 
-		const int NewSelected = Ui()->DoDropDown(&DropDownRect, CurSelected, s_vpReleaseNames.data(), s_vpReleaseNames.size(), s_ReleaseDropDownState);
-		if(NewSelected != CurSelected && NewSelected >= 0 && NewSelected < (int)vReleases.size())
+		const int NewFilteredPos = Ui()->DoDropDown(&DropDownRect, CurFilteredPos, gs_AcReleaseUiCache.m_vpNotesLabels.data(), gs_AcReleaseUiCache.m_vpNotesLabels.size(), s_ReleaseDropDownState);
+		if(NewFilteredPos != CurFilteredPos && NewFilteredPos >= 0 && NewFilteredPos < (int)vVisibleNoteIndices.size())
 		{
-			GameClient()->m_TClient.SetSelectedRelease(NewSelected);
-			CurSelected = NewSelected;
+			CurFilteredPos = NewFilteredPos;
+			CurSelectedActual = vVisibleNoteIndices[NewFilteredPos];
+			GameClient()->m_TClient.SetSelectedRelease(CurSelectedActual);
 		}
 
-		const CAClientRelease &Rel = vReleases[CurSelected];
+		const CAClientRelease &Rel = vReleases[CurSelectedActual];
 
 		if(Rel.m_aPublishedAt[0] != '\0')
 		{
@@ -9376,7 +10594,7 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 		BottomWhatsNew.HSplitTop(MarginSmall, nullptr, &BottomWhatsNew);
 
-		// Renderizar cuerpo de la release (Markdown interpretado)
+		// Renderizar cuerpo de la release (Markdown pre-parseado en cache O(1))
 		if(Rel.m_Body.empty())
 		{
 			CUIRect EmptyRect;
@@ -9387,183 +10605,205 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		}
 		else
 		{
-			const char *pBody = Rel.m_Body.c_str();
-			while(*pBody)
+			const uint32_t CurRev = GameClient()->m_TClient.GetReleasesRevision();
+			if(gs_AcNoteCache.m_Revision != CurRev || gs_AcNoteCache.m_SelectedActual != CurSelectedActual || std::abs(gs_AcNoteCache.m_Width - BottomWhatsNew.w) > 0.5f)
 			{
-				const char *pNext = strchr(pBody, '\n');
-				std::string Line;
-				if(pNext)
-				{
-					Line.assign(pBody, pNext - pBody);
-					pBody = pNext + 1;
-				}
-				else
-				{
-					Line.assign(pBody);
-					pBody += Line.size();
-				}
-				if(!Line.empty() && Line.back() == '\r')
-					Line.pop_back();
+				gs_AcNoteCache.m_Revision = CurRev;
+				gs_AcNoteCache.m_SelectedActual = CurSelectedActual;
+				gs_AcNoteCache.m_Width = BottomWhatsNew.w;
+				gs_AcNoteCache.m_vLines.clear();
 
-				// Limpiar links markdown [Texto](URL) -> Texto
-				size_t LinkStart = 0;
-				while((LinkStart = Line.find('[', LinkStart)) != std::string::npos)
+				const char *pBody = Rel.m_Body.c_str();
+				while(*pBody)
 				{
-					size_t LinkMid = Line.find("](", LinkStart);
-					if(LinkMid != std::string::npos)
+					const char *pNext = strchr(pBody, '\n');
+					std::string Line;
+					if(pNext)
 					{
-						size_t LinkEnd = Line.find(')', LinkMid + 2);
-						if(LinkEnd != std::string::npos)
-						{
-							std::string Label = Line.substr(LinkStart + 1, LinkMid - LinkStart - 1);
-							Line.replace(LinkStart, LinkEnd - LinkStart + 1, Label);
-							LinkStart += Label.length();
-							continue;
-						}
+						Line.assign(pBody, pNext - pBody);
+						pBody = pNext + 1;
 					}
-					LinkStart++;
-				}
-
-				// Limpiar acentos graves `
-				size_t Tick = 0;
-				while((Tick = Line.find('`', Tick)) != std::string::npos)
-					Line.erase(Tick, 1);
-
-				// Trim derecho
-				while(!Line.empty() && (Line.back() == ' ' || Line.back() == '\t'))
-					Line.pop_back();
-
-				// Indentacion
-				int IndentSpaces = 0;
-				while(IndentSpaces < (int)Line.size() && Line[IndentSpaces] == ' ')
-					IndentSpaces++;
-
-				std::string TrimmedLine = (IndentSpaces > 0) ? Line.substr(IndentSpaces) : Line;
-
-				if(TrimmedLine.empty())
-				{
-					BottomWhatsNew.HSplitTop(4.0f, nullptr, &BottomWhatsNew);
-					continue;
-				}
-
-				if(TrimmedLine.starts_with("## "))
-				{
-					std::string Heading = TrimmedLine.substr(3);
-					CUIRect LineRect;
-					BottomWhatsNew.HSplitTop(20.0f, &LineRect, &BottomWhatsNew);
-					TextRender()->TextColor(1.0f, 0.88f, 0.35f, 1.0f);
-					Ui()->DoLabel(&LineRect, Heading.c_str(), 13.0f, TEXTALIGN_ML);
-					TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
-					BottomWhatsNew.HSplitTop(2.0f, nullptr, &BottomWhatsNew);
-				}
-				else if(TrimmedLine.starts_with("### "))
-				{
-					std::string SubHeading = TrimmedLine.substr(4);
-					CUIRect LineRect;
-					BottomWhatsNew.HSplitTop(18.0f, &LineRect, &BottomWhatsNew);
-					TextRender()->TextColor(0.80f, 0.65f, 1.0f, 1.0f);
-					Ui()->DoLabel(&LineRect, SubHeading.c_str(), 12.0f, TEXTALIGN_ML);
-					TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
-					BottomWhatsNew.HSplitTop(2.0f, nullptr, &BottomWhatsNew);
-				}
-				else if(TrimmedLine.starts_with("- ") || TrimmedLine.starts_with("* "))
-				{
-					std::string Bullet = TrimmedLine.substr(2);
-					size_t BoldStart = Bullet.find("**");
-					size_t BoldEnd = (BoldStart != std::string::npos) ? Bullet.find("**", BoldStart + 2) : std::string::npos;
-
-					float IndentOffset = (IndentSpaces >= 2) ? 14.0f : 0.0f;
-					CUIRect BulletArea = BottomWhatsNew;
-					if(IndentOffset > 0.0f)
-						BulletArea.VSplitLeft(IndentOffset, nullptr, &BulletArea);
-
-					if(BoldStart == 0 && BoldEnd != std::string::npos)
+					else
 					{
-						std::string Title = Bullet.substr(2, BoldEnd - 2);
-						std::string Rest = Bullet.substr(BoldEnd + 2);
-						if(Rest.starts_with(": "))
-							Rest = Rest.substr(2);
-						else if(Rest.starts_with(":"))
-							Rest = Rest.substr(1);
+						Line.assign(pBody);
+						pBody += Line.size();
+					}
+					if(!Line.empty() && Line.back() == '\r')
+						Line.pop_back();
 
-						size_t Ast = 0;
-						while((Ast = Rest.find("**", Ast)) != std::string::npos)
-							Rest.erase(Ast, 2);
-
-						std::string BulletTitle = "* " + Title + ": ";
-						float TitleW = TextRender()->TextWidth(12.0f, BulletTitle.c_str()) + 4.0f;
-						float AvailableW = BulletArea.w - TitleW - 6.0f;
-
-						if(AvailableW > 120.0f)
+					size_t LinkStart = 0;
+					while((LinkStart = Line.find('[', LinkStart)) != std::string::npos)
+					{
+						size_t LinkMid = Line.find("](", LinkStart);
+						if(LinkMid != std::string::npos)
 						{
-							STextBoundingBox Box = TextRender()->TextBoundingBox(11.5f, Rest.c_str(), -1, AvailableW);
-							float LineH = std::max(18.0f, Box.m_H + 3.0f);
-							CUIRect LineRect;
-							BottomWhatsNew.HSplitTop(LineH, &LineRect, &BottomWhatsNew);
-							if(IndentOffset > 0.0f)
-								LineRect.VSplitLeft(IndentOffset, nullptr, &LineRect);
+							size_t LinkEnd = Line.find(')', LinkMid + 2);
+							if(LinkEnd != std::string::npos)
+							{
+								std::string LinkLabel = Line.substr(LinkStart + 1, LinkMid - LinkStart - 1);
+								Line.replace(LinkStart, LinkEnd - LinkStart + 1, LinkLabel);
+								LinkStart += LinkLabel.length();
+								continue;
+							}
+						}
+						LinkStart++;
+					}
 
-							CUIRect TitleBox, DetailBox;
-							LineRect.VSplitLeft(TitleW, &TitleBox, &DetailBox);
+					size_t Tick = 0;
+					while((Tick = Line.find('`', Tick)) != std::string::npos)
+						Line.erase(Tick, 1);
 
-							TextRender()->TextColor(0.45f, 0.92f, 1.0f, 1.0f);
-							Ui()->DoLabel(&TitleBox, BulletTitle.c_str(), 12.0f, TEXTALIGN_TL);
+					while(!Line.empty() && (Line.back() == ' ' || Line.back() == '\t'))
+						Line.pop_back();
 
-							TextRender()->TextColor(0.88f, 0.90f, 0.95f, 0.95f);
-							TextRender()->Text(DetailBox.x, DetailBox.y + 1.0f, 11.5f, Rest.c_str(), AvailableW);
-							TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+					int IndentSpaces = 0;
+					while(IndentSpaces < (int)Line.size() && Line[IndentSpaces] == ' ')
+						IndentSpaces++;
+
+					std::string TrimmedLine = (IndentSpaces > 0) ? Line.substr(IndentSpaces) : Line;
+					SAcNoteLine Entry;
+					if(TrimmedLine.empty())
+					{
+						Entry.m_Kind = SAcNoteLine::EMPTY;
+						Entry.m_Height = 4.0f;
+					}
+					else if(TrimmedLine.starts_with("## "))
+					{
+						Entry.m_Kind = SAcNoteLine::H2;
+						Entry.m_Text = TrimmedLine.substr(3);
+						Entry.m_Height = 20.0f;
+						Entry.m_SpacingAfter = 2.0f;
+					}
+					else if(TrimmedLine.starts_with("### "))
+					{
+						Entry.m_Kind = SAcNoteLine::H3;
+						Entry.m_Text = TrimmedLine.substr(4);
+						Entry.m_Height = 18.0f;
+						Entry.m_SpacingAfter = 2.0f;
+					}
+					else if(TrimmedLine.starts_with("- ") || TrimmedLine.starts_with("* "))
+					{
+						std::string Bullet = TrimmedLine.substr(2);
+						size_t BoldStart = Bullet.find("**");
+						size_t BoldEnd = (BoldStart != std::string::npos) ? Bullet.find("**", BoldStart + 2) : std::string::npos;
+						const float IndentOffset = (IndentSpaces >= 2) ? 14.0f : 0.0f;
+						const float BulletW = std::max(40.0f, BottomWhatsNew.w - IndentOffset);
+						Entry.m_IndentOffset = IndentOffset;
+						Entry.m_SpacingAfter = 2.0f;
+
+						if(BoldStart == 0 && BoldEnd != std::string::npos)
+						{
+							std::string Title = Bullet.substr(2, BoldEnd - 2);
+							std::string Rest = Bullet.substr(BoldEnd + 2);
+							if(Rest.starts_with(": "))
+								Rest = Rest.substr(2);
+							else if(Rest.starts_with(":"))
+								Rest = Rest.substr(1);
+
+							size_t Ast = 0;
+							while((Ast = Rest.find("**", Ast)) != std::string::npos)
+								Rest.erase(Ast, 2);
+
+							std::string BulletTitle = "* " + Title + ": ";
+							const float TitleW = TextRender()->TextWidth(12.0f, BulletTitle.c_str()) + 4.0f;
+							const float AvailableW = BulletW - TitleW - 6.0f;
+							if(AvailableW > 120.0f)
+							{
+								STextBoundingBox Box = TextRender()->TextBoundingBox(11.5f, Rest.c_str(), -1, AvailableW);
+								Entry.m_Kind = SAcNoteLine::BULLET_SPLIT;
+								Entry.m_Title = std::move(BulletTitle);
+								Entry.m_Text = std::move(Rest);
+								Entry.m_TitleW = TitleW;
+								Entry.m_AvailableW = AvailableW;
+								Entry.m_Height = std::max(18.0f, Box.m_H + 3.0f);
+							}
+							else
+							{
+								std::string Combined = BulletTitle + Rest;
+								STextBoundingBox Box = TextRender()->TextBoundingBox(11.5f, Combined.c_str(), -1, BulletW);
+								Entry.m_Kind = SAcNoteLine::BULLET_PLAIN;
+								Entry.m_Text = std::move(Combined);
+								Entry.m_AvailableW = BulletW;
+								Entry.m_Height = std::max(18.0f, Box.m_H + 3.0f);
+							}
 						}
 						else
 						{
-							std::string Combined = BulletTitle + Rest;
-							STextBoundingBox Box = TextRender()->TextBoundingBox(11.5f, Combined.c_str(), -1, BulletArea.w);
-							float LineH = std::max(18.0f, Box.m_H + 3.0f);
-							CUIRect LineRect;
-							BottomWhatsNew.HSplitTop(LineH, &LineRect, &BottomWhatsNew);
-							if(IndentOffset > 0.0f)
-								LineRect.VSplitLeft(IndentOffset, nullptr, &LineRect);
+							std::string BulletText = "* " + Bullet;
+							size_t Ast = 0;
+							while((Ast = BulletText.find("**", Ast)) != std::string::npos)
+								BulletText.erase(Ast, 2);
 
-							TextRender()->TextColor(0.88f, 0.90f, 0.95f, 0.95f);
-							TextRender()->Text(LineRect.x, LineRect.y + 1.0f, 11.5f, Combined.c_str(), BulletArea.w);
-							TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+							STextBoundingBox Box = TextRender()->TextBoundingBox(11.5f, BulletText.c_str(), -1, BulletW);
+							Entry.m_Kind = SAcNoteLine::BULLET_PLAIN;
+							Entry.m_Text = std::move(BulletText);
+							Entry.m_AvailableW = BulletW;
+							Entry.m_Height = std::max(16.0f, Box.m_H + 3.0f);
 						}
 					}
 					else
 					{
-						std::string BulletText = "* " + Bullet;
+						std::string Clean = TrimmedLine;
 						size_t Ast = 0;
-						while((Ast = BulletText.find("**", Ast)) != std::string::npos)
-							BulletText.erase(Ast, 2);
+						while((Ast = Clean.find("**", Ast)) != std::string::npos)
+							Clean.erase(Ast, 2);
 
-						STextBoundingBox Box = TextRender()->TextBoundingBox(11.5f, BulletText.c_str(), -1, BulletArea.w);
-						float LineH = std::max(16.0f, Box.m_H + 3.0f);
-						CUIRect LineRect;
-						BottomWhatsNew.HSplitTop(LineH, &LineRect, &BottomWhatsNew);
-						if(IndentOffset > 0.0f)
-							LineRect.VSplitLeft(IndentOffset, nullptr, &LineRect);
-
-						TextRender()->TextColor(0.88f, 0.90f, 0.95f, 0.95f);
-						TextRender()->Text(LineRect.x, LineRect.y + 1.0f, 11.5f, BulletText.c_str(), BulletArea.w);
-						TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+						STextBoundingBox Box = TextRender()->TextBoundingBox(12.0f, Clean.c_str(), -1, BottomWhatsNew.w);
+						Entry.m_Kind = SAcNoteLine::PARAGRAPH;
+						Entry.m_Text = std::move(Clean);
+						Entry.m_AvailableW = BottomWhatsNew.w;
+						Entry.m_Height = std::max(16.0f, Box.m_H + 3.0f);
+						Entry.m_SpacingAfter = 2.0f;
 					}
-					BottomWhatsNew.HSplitTop(2.0f, nullptr, &BottomWhatsNew);
+					gs_AcNoteCache.m_vLines.push_back(std::move(Entry));
 				}
-				else
-				{
-					std::string Clean = TrimmedLine;
-					size_t Ast = 0;
-					while((Ast = Clean.find("**", Ast)) != std::string::npos)
-						Clean.erase(Ast, 2);
+			}
 
-					STextBoundingBox Box = TextRender()->TextBoundingBox(12.0f, Clean.c_str(), -1, BottomWhatsNew.w);
-					float LineH = std::max(16.0f, Box.m_H + 3.0f);
-					CUIRect LineRect;
-					BottomWhatsNew.HSplitTop(LineH, &LineRect, &BottomWhatsNew);
-					TextRender()->TextColor(0.85f, 0.88f, 0.95f, 0.9f);
-					TextRender()->Text(LineRect.x, LineRect.y + 1.0f, 12.0f, Clean.c_str(), BottomWhatsNew.w);
+			for(const SAcNoteLine &Entry : gs_AcNoteCache.m_vLines)
+			{
+				CUIRect LineRect;
+				BottomWhatsNew.HSplitTop(Entry.m_Height, &LineRect, &BottomWhatsNew);
+				if(Entry.m_IndentOffset > 0.0f)
+					LineRect.VSplitLeft(Entry.m_IndentOffset, nullptr, &LineRect);
+
+				switch(Entry.m_Kind)
+				{
+				case SAcNoteLine::EMPTY:
+					break;
+				case SAcNoteLine::H2:
+					TextRender()->TextColor(1.0f, 0.88f, 0.35f, 1.0f);
+					Ui()->DoLabel(&LineRect, Entry.m_Text.c_str(), 13.0f, TEXTALIGN_ML);
 					TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
-					BottomWhatsNew.HSplitTop(2.0f, nullptr, &BottomWhatsNew);
+					break;
+				case SAcNoteLine::H3:
+					TextRender()->TextColor(0.80f, 0.65f, 1.0f, 1.0f);
+					Ui()->DoLabel(&LineRect, Entry.m_Text.c_str(), 12.0f, TEXTALIGN_ML);
+					TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+					break;
+				case SAcNoteLine::BULLET_SPLIT:
+				{
+					CUIRect TitleBox, DetailBox;
+					LineRect.VSplitLeft(Entry.m_TitleW, &TitleBox, &DetailBox);
+					TextRender()->TextColor(0.45f, 0.92f, 1.0f, 1.0f);
+					Ui()->DoLabel(&TitleBox, Entry.m_Title.c_str(), 12.0f, TEXTALIGN_TL);
+					TextRender()->TextColor(0.88f, 0.90f, 0.95f, 0.95f);
+					TextRender()->Text(DetailBox.x, DetailBox.y + 1.0f, 11.5f, Entry.m_Text.c_str(), Entry.m_AvailableW);
+					TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 				}
+				break;
+				case SAcNoteLine::BULLET_PLAIN:
+					TextRender()->TextColor(0.88f, 0.90f, 0.95f, 0.95f);
+					TextRender()->Text(LineRect.x, LineRect.y + 1.0f, 11.5f, Entry.m_Text.c_str(), Entry.m_AvailableW);
+					TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+					break;
+				case SAcNoteLine::PARAGRAPH:
+					TextRender()->TextColor(0.85f, 0.88f, 0.95f, 0.9f);
+					TextRender()->Text(LineRect.x, LineRect.y + 1.0f, 12.0f, Entry.m_Text.c_str(), Entry.m_AvailableW);
+					TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+					break;
+				}
+				if(Entry.m_SpacingAfter > 0.0f)
+					BottomWhatsNew.HSplitTop(Entry.m_SpacingAfter, nullptr, &BottomWhatsNew);
 			}
 		}
 	}
@@ -9573,6 +10813,49 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	LeftView.y = BottomWhatsNew.y;
 	RightView.y = BottomWhatsNew.y;
+	}
+
+	// Indicador de insercion y tarjeta fantasma flotante al arrastrar un bloque
+	if(s_ReorderBlocksMode && s_DragBlockId >= 0 && s_DragBlockId < AC_BLK_COUNT)
+	{
+		int DropCol = 0;
+		int DropPos = 0;
+		float DropY = 0.0f;
+		ComputeDropTarget(aCurBlockRects, aCurBlockValid, s_DragBlockId, DropCol, DropPos, DropY);
+
+		const float ColX = (DropCol == 0) ? LeftView.x : RightView.x;
+		const float ColW = (DropCol == 0) ? LeftView.w : RightView.w;
+		const ColorRGBA DropColor = IsStructuredUi() ? GetActiveTheme().m_Accent : ColorRGBA(0.35f, 0.85f, 1.0f, 0.95f);
+
+		CUIRect DropLine = {ColX - 4.0f, DropY - 2.0f, ColW + 8.0f, 4.0f};
+		DropLine.Draw(DropColor, IGraphics::CORNER_ALL, 2.0f);
+		CUIRect CapL = {DropLine.x - 2.0f, DropY - 4.0f, 6.0f, 8.0f};
+		CUIRect CapR = {DropLine.x + DropLine.w - 4.0f, DropY - 4.0f, 6.0f, 8.0f};
+		CapL.Draw(DropColor, IGraphics::CORNER_ALL, 2.0f);
+		CapR.Draw(DropColor, IGraphics::CORNER_ALL, 2.0f);
+
+		const float GhostW = std::clamp(ColW * 0.72f, 175.0f, 245.0f);
+		const float GhostH = 34.0f;
+		CUIRect Ghost = {Ui()->MouseX() - GhostW * 0.5f, Ui()->MouseY() - GhostH * 0.5f, GhostW, GhostH};
+		CUIRect GhostShadow = Ghost;
+		GhostShadow.x += 2.0f;
+		GhostShadow.y += 3.0f;
+		GhostShadow.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.50f), IGraphics::CORNER_ALL, 7.0f);
+		Ghost.Draw(DropColor, IGraphics::CORNER_ALL, 7.0f);
+		CUIRect GhostInner = Ghost;
+		GhostInner.Margin(1.5f, &GhostInner);
+		GhostInner.Draw(IsStructuredUi() ? GetActiveTheme().m_CardBg.WithAlpha(0.96f) : ColorRGBA(0.08f, 0.10f, 0.16f, 0.95f), IGraphics::CORNER_ALL, 6.0f);
+
+		CUIRect GhostGrip, GhostTitle, GhostBadge;
+		GhostInner.HMargin(4.0f, &GhostInner);
+		GhostInner.VSplitLeft(18.0f, &GhostGrip, &GhostTitle);
+		GhostTitle.VSplitRight(36.0f, &GhostTitle, &GhostBadge);
+		DrawGripDots(GhostGrip, ColorRGBA(1.0f, 1.0f, 1.0f, 0.95f));
+		TextRender()->TextColor(ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f));
+		Ui()->DoLabel(&GhostTitle, TCLocalize(gs_aAcBlockDefs[s_DragBlockId].m_pTitle), 12.0f, TEXTALIGN_ML);
+		TextRender()->TextColor(DropColor);
+		Ui()->DoLabel(&GhostBadge, DropCol == 0 ? TCLocalize("Izq") : TCLocalize("Der"), 10.5f, TEXTALIGN_MR);
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
 	}
 
 	CUIRect ScrollRegion;
@@ -9625,7 +10908,7 @@ void CMenus::RenderSettingsAClientMod(CUIRect MainView)
 		{
 			Section.w = (MainView.x + MainView.w - 1.0f) - Section.x;
 		}
-		if(g_Config.m_AcModernUi)
+		if(IsStructuredUi() || g_Config.m_AcModernUi)
 		{
 			Section.Draw(GetColorBorder(0.40f), IGraphics::CORNER_ALL, 10.0f);
 			CUIRect Inner = Section;
@@ -11864,6 +13147,234 @@ float CMenus::RenderPlayerConfigsPanel(CUIRect Area, bool IsModal, bool *pCloseR
 		TextRender()->TextColor(TextRender()->DefaultTextColor());
 		static CButtonContainer s_BtnCloseModal;
 		if(DoButton_Menu(&s_BtnCloseModal, TCLocalize("Cerrar"), 0, &CloseBtnRect, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.24f, 0.26f, 0.34f, 0.85f)))
+		{
+			*pCloseRequested = true;
+		}
+	}
+
+	return Area.y - StartY;
+}
+
+float CMenus::RenderAClientUpdaterPanel(CUIRect Area, bool IsModal, bool *pCloseRequested)
+{
+	const float StartY = Area.y;
+	CUIRect Label;
+	Area.HSplitTop(HeadlineHeight, &Label, &Area);
+	Ui()->DoLabel(&Label, IsModal ? TCLocalize("Selector de versiones de AClient") : TCLocalize("AClient In-Game Auto-Updater"), HeadlineFontSize, TEXTALIGN_ML);
+	Area.HSplitTop(MarginSmall, nullptr, &Area);
+
+	CUIRect StatusLine, ActionBtn;
+	Area.HSplitTop(LineSize * 1.35f, &StatusLine, &Area);
+	StatusLine.VSplitRight(150.0f, &StatusLine, &ActionBtn);
+	StatusLine.VSplitRight(8.0f, &StatusLine, nullptr);
+
+	const auto UpState = GameClient()->m_TClient.GetUpdateState();
+	const char *pCurVer = ACLIENT_VERSION;
+	const char *pLatVer = GameClient()->m_TClient.GetLatestVersion();
+	const char *pDlVer = GameClient()->m_TClient.GetDownloadingVersion();
+
+	char aStatusText[256];
+	if(UpState == CTClient::UPDATE_STATE_AVAILABLE)
+	{
+		str_format(aStatusText, sizeof(aStatusText), "Nueva version disponible: %s (Instalada: %s)", pLatVer, pCurVer);
+		TextRender()->TextColor(0.4f, 0.95f, 0.4f, 1.0f);
+		static CButtonContainer s_aBtnUpdateAc[2];
+		if(DoButton_Menu(&s_aBtnUpdateAc[IsModal ? 1 : 0], TCLocalize("Actualizar ahora"), 0, &ActionBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.0f, 0.45f, 0.85f, 0.65f)))
+		{
+			GameClient()->m_TClient.InitiateUpdate();
+		}
+	}
+	else if(UpState == CTClient::UPDATE_STATE_DOWNLOADING)
+	{
+		const int Pct = GameClient()->m_TClient.GetUpdatePercent();
+		const char *pVerLabel = (pDlVer[0] != '\0') ? pDlVer : "DDNet.exe";
+		str_format(aStatusText, sizeof(aStatusText), "Descargando %s: %d%%", pVerLabel, Pct);
+		TextRender()->TextColor(0.4f, 0.8f, 1.0f, 1.0f);
+		Ui()->RenderProgressBar(ActionBtn, Pct / 100.0f);
+	}
+	else if(UpState == CTClient::UPDATE_STATE_NEED_RESTART)
+	{
+		if(pDlVer[0] != '\0')
+			str_format(aStatusText, sizeof(aStatusText), "Version %s descargada. Reinicie para aplicar.", pDlVer);
+		else
+			str_copy(aStatusText, "Actualizacion descargada. Reinicie para aplicar.", sizeof(aStatusText));
+		TextRender()->TextColor(0.3f, 1.0f, 0.3f, 1.0f);
+		static CButtonContainer s_aBtnRestartAc[2];
+		if(DoButton_Menu(&s_aBtnRestartAc[IsModal ? 1 : 0], TCLocalize("Reiniciar"), 0, &ActionBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.2f, 0.75f, 0.2f, 0.65f)))
+		{
+			Client()->Restart();
+		}
+	}
+	else if(UpState == CTClient::UPDATE_STATE_CHECKING)
+	{
+		str_copy(aStatusText, "Comprobando versiones en GitHub Releases...", sizeof(aStatusText));
+		TextRender()->TextColor(0.7f, 0.85f, 1.0f, 1.0f);
+	}
+	else if(UpState == CTClient::UPDATE_STATE_FAIL)
+	{
+		const char *pFailMsg = GameClient()->m_TClient.GetUpdateStatus();
+		str_copy(aStatusText, pFailMsg[0] != '\0' ? pFailMsg : "Error al consultar o descargar desde GitHub", sizeof(aStatusText));
+		TextRender()->TextColor(1.0f, 0.45f, 0.45f, 1.0f);
+		static CButtonContainer s_aBtnRetryAc[2];
+		if(DoButton_Menu(&s_aBtnRetryAc[IsModal ? 1 : 0], TCLocalize("Reintentar"), 0, &ActionBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.75f, 0.22f, 0.22f, 0.55f)))
+		{
+			GameClient()->m_TClient.FetchTClientInfo(true);
+		}
+	}
+	else
+	{
+		str_format(aStatusText, sizeof(aStatusText), "AClient v%s (Cliente al dia)", pCurVer);
+		TextRender()->TextColor(0.85f, 0.88f, 0.95f, 1.0f);
+		static CButtonContainer s_aBtnCheckAc[2];
+		if(DoButton_Menu(&s_aBtnCheckAc[IsModal ? 1 : 0], TCLocalize("Buscar ahora"), 0, &ActionBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)))
+		{
+			GameClient()->m_TClient.FetchTClientInfo(true);
+		}
+	}
+	SLabelProperties StatusProps;
+	StatusProps.m_MaxWidth = StatusLine.w;
+	StatusProps.m_EllipsisAtEnd = true;
+	Ui()->DoLabel(&StatusLine, aStatusText, 12.5f, TEXTALIGN_ML, StatusProps);
+	TextRender()->TextColor(TextRender()->DefaultTextColor());
+
+	Area.HSplitTop(MarginSmall, nullptr, &Area);
+
+	// Checkbox (palomita) para mostrar y permitir descargar pre-releases
+	{
+		CUIRect PreReleaseRow;
+		Area.HSplitTop(LineSize, &PreReleaseRow, &Area);
+		static int s_aPreCheckIds[2] = {};
+		if(DoButton_CheckBox(&s_aPreCheckIds[IsModal ? 1 : 0], TCLocalize("Mostrar pre-releases (versiones de prueba)"), g_Config.m_AcUpdaterShowPrereleases, &PreReleaseRow))
+		{
+			g_Config.m_AcUpdaterShowPrereleases ^= 1;
+			GameClient()->m_TClient.RecomputeLatestUpdate();
+		}
+	}
+
+	Area.HSplitTop(MarginSmall, nullptr, &Area);
+
+	const auto &vReleases = GameClient()->m_TClient.GetReleases();
+	const bool ShowPre = g_Config.m_AcUpdaterShowPrereleases != 0;
+	gs_AcReleaseUiCache.EnsureUpdated(GameClient()->m_TClient, ShowPre, pCurVer);
+	const auto &vFilteredIndices = gs_AcReleaseUiCache.m_vFilteredIndices;
+
+	if(vFilteredIndices.empty())
+	{
+		CUIRect EmptyRow;
+		Area.HSplitTop(22.0f, &EmptyRow, &Area);
+		TextRender()->TextColor(0.75f, 0.78f, 0.88f, 0.9f);
+		Ui()->DoLabel(&EmptyRow, TCLocalize("No hay versiones disponibles para mostrar."), 12.0f, TEXTALIGN_ML);
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+	}
+	else
+	{
+		int CurSelectedActual = GameClient()->m_TClient.GetSelectedRelease();
+		int CurFilteredPos = gs_AcReleaseUiCache.ResolveFilteredPos(GameClient()->m_TClient, CurSelectedActual);
+
+		// Estado aislado entre vista modal y vista de ajustes
+		static CUi::SDropDownState s_aUpdaterDropDownStates[2];
+		static CScrollRegion s_aUpdaterDropDownScrollRegions[2];
+		const int Slot = IsModal ? 1 : 0;
+		s_aUpdaterDropDownStates[Slot].m_SelectionPopupContext.m_pScrollRegion = &s_aUpdaterDropDownScrollRegions[Slot];
+
+		CUIRect VersionRow, VerLabelRect, DropDownRect, DownloadBtnRect;
+		Area.HSplitTop(22.0f, &VersionRow, &Area);
+		VersionRow.VSplitLeft(120.0f, &VerLabelRect, &VersionRow);
+		VersionRow.VSplitRight(150.0f, &DropDownRect, &DownloadBtnRect);
+		DropDownRect.VSplitRight(8.0f, &DropDownRect, nullptr);
+
+		Ui()->DoLabel(&VerLabelRect, TCLocalize("Elegir version:"), 12.0f, TEXTALIGN_ML);
+
+		const int NewFilteredPos = Ui()->DoDropDown(&DropDownRect, CurFilteredPos, gs_AcReleaseUiCache.m_vpUpdaterLabels.data(), gs_AcReleaseUiCache.m_vpUpdaterLabels.size(), s_aUpdaterDropDownStates[Slot]);
+		if(NewFilteredPos != CurFilteredPos && NewFilteredPos >= 0 && NewFilteredPos < (int)vFilteredIndices.size())
+		{
+			CurFilteredPos = NewFilteredPos;
+			CurSelectedActual = vFilteredIndices[NewFilteredPos];
+			GameClient()->m_TClient.SetSelectedRelease(CurSelectedActual);
+		}
+
+		const CAClientRelease &SelRel = vReleases[CurSelectedActual];
+		const bool IsCurrentVer = CTClient::IsSameVersionTag(SelRel.m_aTag, pCurVer);
+
+		if(UpState == CTClient::UPDATE_STATE_DOWNLOADING)
+		{
+			const int Pct = GameClient()->m_TClient.GetUpdatePercent();
+			Ui()->RenderProgressBar(DownloadBtnRect, Pct / 100.0f);
+		}
+		else if(UpState == CTClient::UPDATE_STATE_NEED_RESTART)
+		{
+			static CButtonContainer s_aBtnRestartBottom[2];
+			if(DoButton_Menu(&s_aBtnRestartBottom[Slot], TCLocalize("Reiniciar"), 0, &DownloadBtnRect, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.2f, 0.75f, 0.2f, 0.65f)))
+			{
+				Client()->Restart();
+			}
+		}
+		else if(SelRel.m_aDownloadUrl[0] != '\0')
+		{
+			static CButtonContainer s_aBtnDownloadSelected[2];
+			const char *pBtnLabel = IsCurrentVer ? TCLocalize("Reinstalar") : TCLocalize("Descargar");
+			const ColorRGBA BtnColor = IsCurrentVer ? ColorRGBA(0.28f, 0.34f, 0.46f, 0.75f) : ColorRGBA(0.16f, 0.52f, 0.88f, 0.75f);
+			if(DoButton_Menu(&s_aBtnDownloadSelected[Slot], pBtnLabel, 0, &DownloadBtnRect, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, BtnColor))
+			{
+				GameClient()->m_TClient.InitiateVersionDownload(CurSelectedActual);
+			}
+		}
+		else if(SelRel.m_aZipDownloadUrl[0] != '\0')
+		{
+			static CButtonContainer s_aBtnOpenZip[2];
+			if(DoButton_Menu(&s_aBtnOpenZip[Slot], TCLocalize("Abrir .zip"), 0, &DownloadBtnRect, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.32f, 0.42f, 0.62f, 0.70f)))
+			{
+				Client()->ViewLink(SelRel.m_aZipDownloadUrl);
+			}
+		}
+		else if(SelRel.m_aHtmlUrl[0] != '\0')
+		{
+			static CButtonContainer s_aBtnOpenGitHub[2];
+			if(DoButton_Menu(&s_aBtnOpenGitHub[Slot], TCLocalize("Ver en GitHub"), 0, &DownloadBtnRect, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.24f, 0.28f, 0.38f, 0.70f)))
+			{
+				Client()->ViewLink(SelRel.m_aHtmlUrl);
+			}
+		}
+		else
+		{
+			TextRender()->TextColor(0.75f, 0.65f, 0.45f, 0.9f);
+			Ui()->DoLabel(&DownloadBtnRect, TCLocalize("Sin binario"), 11.5f, TEXTALIGN_MC);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+		}
+
+		if(IsModal)
+		{
+			Area.HSplitTop(MarginSmall, nullptr, &Area);
+			CUIRect SummaryRow;
+			Area.HSplitTop(18.0f, &SummaryRow, &Area);
+			char aSummary[192];
+			if(SelRel.m_aDownloadUrl[0] == '\0' && SelRel.m_aZipDownloadUrl[0] != '\0')
+				str_format(aSummary, sizeof(aSummary), "%s (%s) - Esta version solo tiene paquete .zip en GitHub", SelRel.m_aName[0] ? SelRel.m_aName : SelRel.m_aTag, SelRel.m_aPublishedAt[0] ? SelRel.m_aPublishedAt : "sin fecha");
+			else if(SelRel.m_aPublishedAt[0] != '\0')
+				str_format(aSummary, sizeof(aSummary), "%s - Fecha: %s", SelRel.m_aName[0] ? SelRel.m_aName : SelRel.m_aTag, SelRel.m_aPublishedAt);
+			else
+				str_copy(aSummary, SelRel.m_aName[0] ? SelRel.m_aName : SelRel.m_aTag, sizeof(aSummary));
+
+			SLabelProperties SumProps;
+			SumProps.m_MaxWidth = SummaryRow.w;
+			SumProps.m_EllipsisAtEnd = true;
+			TextRender()->TextColor(0.72f, 0.78f, 0.88f, 0.9f);
+			Ui()->DoLabel(&SummaryRow, aSummary, 11.5f, TEXTALIGN_ML, SumProps);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+		}
+	}
+
+	if(IsModal && pCloseRequested != nullptr)
+	{
+		Area.HSplitTop(Margin, nullptr, &Area);
+		CUIRect FooterRow, EscHintRect, CloseBtnRect;
+		Area.HSplitTop(24.0f, &FooterRow, &Area);
+		FooterRow.VSplitRight(110.0f, &EscHintRect, &CloseBtnRect);
+		TextRender()->TextColor(0.60f, 0.65f, 0.75f, 0.85f);
+		Ui()->DoLabel(&EscHintRect, TCLocalize("Pulsa ESC para cerrar"), FontSize * 0.82f, TEXTALIGN_ML);
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+		static CButtonContainer s_BtnCloseUpdaterModal;
+		if(DoButton_Menu(&s_BtnCloseUpdaterModal, TCLocalize("Cerrar"), 0, &CloseBtnRect, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.24f, 0.26f, 0.34f, 0.85f)))
 		{
 			*pCloseRequested = true;
 		}

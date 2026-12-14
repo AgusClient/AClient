@@ -7,6 +7,7 @@
 #include <engine/config.h>
 #include <engine/shared/config.h>
 
+#include <game/client/components/tclient/aclient_theme.h>
 #include <game/localization.h>
 
 CListBox::CListBox()
@@ -65,7 +66,21 @@ void CListBox::DoStart(float RowHeight, int NumItems, int ItemsPerRow, int RowsP
 	// background
 	m_BackgroundCorners = BackgroundCorners;
 	if(Background)
-		View.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.15f), m_BackgroundCorners & (m_HasHeader ? IGraphics::CORNER_B : IGraphics::CORNER_ALL), 5.0f);
+	{
+		if(AcTheme::IsStructuredPreset(g_Config.m_AcUiThemePreset))
+		{
+			const auto Theme = AcTheme::GetPalette(g_Config.m_AcUiThemePreset, std::clamp(g_Config.m_AcOledUiAlpha, 60, 98) / 100.0f);
+			const int Corners = m_BackgroundCorners & (m_HasHeader ? IGraphics::CORNER_B : IGraphics::CORNER_ALL);
+			View.Draw(Theme.m_Border, Corners, 5.0f);
+			CUIRect InnerView;
+			View.Margin(1.0f, &InnerView);
+			InnerView.Draw(Theme.m_CardBg, Corners, 4.0f);
+		}
+		else
+		{
+			View.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.15f), m_BackgroundCorners & (m_HasHeader ? IGraphics::CORNER_B : IGraphics::CORNER_ALL), 5.0f);
+		}
+	}
 
 	// setup the variables
 	m_ListBoxView = View;
@@ -166,11 +181,28 @@ CListboxItem CListBox::DoNextItem(const void *pId, bool Selected, float CornerRa
 			}
 		}
 
-		Item.m_Rect.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, m_Active ? 0.5f : 0.33f), IGraphics::CORNER_ALL, CornerRadius);
+		if(AcTheme::IsStructuredPreset(g_Config.m_AcUiThemePreset))
+		{
+			const auto Theme = AcTheme::GetPalette(g_Config.m_AcUiThemePreset, std::clamp(g_Config.m_AcOledUiAlpha, 60, 98) / 100.0f);
+			Item.m_Rect.Draw(m_Active ? Theme.m_BorderStrong : Theme.m_Border, IGraphics::CORNER_ALL, CornerRadius);
+			CUIRect InnerRow;
+			Item.m_Rect.Margin(1.0f, &InnerRow);
+			InnerRow.Draw(Theme.m_Accent.WithAlpha(m_Active ? 0.22f : 0.12f), IGraphics::CORNER_ALL, std::max(0.0f, CornerRadius - 1.0f));
+		}
+		else
+		{
+			Item.m_Rect.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, m_Active ? 0.5f : 0.33f), IGraphics::CORNER_ALL, CornerRadius);
+		}
 	}
 	if(Ui()->HotItem() == pId && !m_ScrollRegion.Animating())
 	{
-		Item.m_Rect.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.33f), IGraphics::CORNER_ALL, CornerRadius);
+		if(AcTheme::IsStructuredPreset(g_Config.m_AcUiThemePreset))
+		{
+			const auto Theme = AcTheme::GetPalette(g_Config.m_AcUiThemePreset, std::clamp(g_Config.m_AcOledUiAlpha, 60, 98) / 100.0f);
+			Item.m_Rect.Draw(Theme.m_Accent.WithAlpha(0.10f), IGraphics::CORNER_ALL, CornerRadius);
+		}
+		else
+			Item.m_Rect.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.33f), IGraphics::CORNER_ALL, CornerRadius);
 	}
 
 	return Item;

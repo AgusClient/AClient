@@ -14,6 +14,7 @@ public:
 private:
 	bool CheckHotKey(int Key) const;
 	bool m_ShowPlayerConfigsModal = false;
+	bool m_ShowVersionManagerModal = false;
 };
 
 #endif

@@ -12,7 +12,9 @@
 
 #include <generated/client_data.h>
 
+#include <game/client/components/tclient/aclient_theme.h>
 #include <game/client/gameclient.h>
+#include <game/client/render.h>
 #include <game/client/ui.h>
 #include <game/localization.h>
 #include <game/version.h>
@@ -24,6 +26,9 @@
 void CMenusStart::RenderStartMenu(CUIRect MainView)
 {
 	GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_START);
+
+	const bool Structured = GameClient()->m_Menus.IsStructuredUi();
+	const AcTheme::SAcThemePalette Theme = Structured ? GameClient()->m_Menus.GetActiveTheme() : AcTheme::GetPalette(AcTheme::AC_THEME_DARK, 0.88f);
 
 	// render logo
 	Graphics()->TextureSet(g_pData->m_aImages[IMAGE_BANNER].m_Id);
@@ -64,10 +69,10 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 		Box.w = ModalW;
 		Box.h = ModalH;
 
-		Box.Draw(ColorRGBA(0.48f, 0.30f, 0.95f, 0.55f), IGraphics::CORNER_ALL, 11.0f);
+		Box.Draw(Structured ? Theme.m_BorderStrong : ColorRGBA(0.48f, 0.30f, 0.95f, 0.55f), IGraphics::CORNER_ALL, 11.0f);
 		CUIRect InnerBox;
 		Box.Margin(1.5f, &InnerBox);
-		InnerBox.Draw(ColorRGBA(0.08f, 0.09f, 0.14f, 0.98f), IGraphics::CORNER_ALL, 10.0f);
+		InnerBox.Draw(Structured ? Theme.m_PanelBg.WithAlpha(0.97f) : ColorRGBA(0.08f, 0.09f, 0.14f, 0.98f), IGraphics::CORNER_ALL, 10.0f);
 		InnerBox.Margin(16.5f, &InnerBox);
 
 		bool CloseRequested = false;
@@ -79,11 +84,66 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 		return;
 	}
 
+	if(m_ShowVersionManagerModal)
+	{
+		if(!Ui()->IsPopupOpen() && Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+		{
+			m_ShowVersionManagerModal = false;
+			return;
+		}
+
+		MainView.Draw(ColorRGBA(0.03f, 0.04f, 0.08f, 0.82f), IGraphics::CORNER_NONE, 0.0f);
+
+		const float ModalW = std::min(720.0f, MainView.w - 30.0f);
+		const float ModalH = 235.0f;
+		CUIRect Box;
+		Box.x = MainView.x + (MainView.w - ModalW) * 0.5f;
+		Box.y = MainView.y + (MainView.h - ModalH) * 0.5f;
+		Box.w = ModalW;
+		Box.h = ModalH;
+
+		Box.Draw(Structured ? Theme.m_BorderStrong : ColorRGBA(0.48f, 0.30f, 0.95f, 0.55f), IGraphics::CORNER_ALL, 11.0f);
+		CUIRect InnerBox;
+		Box.Margin(1.5f, &InnerBox);
+		InnerBox.Draw(Structured ? Theme.m_PanelBg.WithAlpha(0.97f) : ColorRGBA(0.08f, 0.09f, 0.14f, 0.98f), IGraphics::CORNER_ALL, 10.0f);
+		InnerBox.Margin(16.5f, &InnerBox);
+
+		bool CloseRequested = false;
+		GameClient()->m_Menus.RenderAClientUpdaterPanel(InnerBox, true, &CloseRequested);
+		if(CloseRequested)
+		{
+			m_ShowVersionManagerModal = false;
+		}
+		return;
+	}
+
+	const auto TriggerQuit = [&]() {
+		if(GameClient()->Editor()->HasUnsavedData() || (GameClient()->CurrentRaceTime() / 60 >= g_Config.m_ClConfirmQuitTime && g_Config.m_ClConfirmQuitTime >= 0))
+			GameClient()->m_Menus.ShowQuitPopup();
+		else
+			Client()->Quit();
+	};
+
+	const auto RenderUpdaterStatusText = [&](const CUIRect &Rect, float FontSize, int Align) {
+		const auto UpState = GameClient()->m_TClient.GetUpdateState();
+		if(UpState == CTClient::UPDATE_STATE_CHECKING)
+			Ui()->DoLabel(&Rect, TCLocalize("(Buscando actualizacion...)"), FontSize, Align);
+		else if(UpState == CTClient::UPDATE_STATE_DOWNLOADING)
+			Ui()->DoLabel(&Rect, TCLocalize("(Descargando...)"), FontSize, Align);
+		else if(UpState == CTClient::UPDATE_STATE_NEED_RESTART)
+			Ui()->DoLabel(&Rect, TCLocalize("(Reinicio pendiente)"), FontSize, Align);
+		else if(UpState == CTClient::UPDATE_STATE_AVAILABLE || GameClient()->m_TClient.NeedUpdate())
+			Ui()->DoLabel(&Rect, TCLocalize("(Actualizacion disponible)"), FontSize, Align);
+		else if(GameClient()->m_TClient.m_FetchedTClientInfo)
+			Ui()->DoLabel(&Rect, TCLocalize("(Ultima version)"), FontSize, Align);
+	};
+
+	int NewPage = -1;
+
 	const float Rounding = 10.0f;
 	const float VMargin = MainView.w / 2 - 190.0f;
 
 	CUIRect Button;
-	int NewPage = -1;
 
 	CUIRect ExtMenu;
 	MainView.VSplitLeft(30.0f, nullptr, &ExtMenu);
@@ -143,14 +203,10 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	bool UsedEscape = false;
 	if(GameClient()->m_Menus.DoButton_Menu(&s_QuitButton, Localize("Quit"), 0, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, Rounding, 0.5f, ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)) || (UsedEscape = Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE)) || CheckHotKey(KEY_Q))
 	{
-		if(UsedEscape || GameClient()->Editor()->HasUnsavedData() || (GameClient()->CurrentRaceTime() / 60 >= g_Config.m_ClConfirmQuitTime && g_Config.m_ClConfirmQuitTime >= 0))
-		{
+		if(UsedEscape)
 			GameClient()->m_Menus.ShowQuitPopup();
-		}
 		else
-		{
-			Client()->Quit();
-		}
+			TriggerQuit();
 	}
 
 	Menu.HSplitBottom(16.0f, &Menu, nullptr);
@@ -214,7 +270,8 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	Menu.HSplitBottom(5.0f, &Menu, nullptr); // little space
 	Menu.HSplitBottom(40.0f, &Menu, &Button);
 	static CButtonContainer s_PlayButton;
-	if(GameClient()->m_Menus.DoButton_Menu(&s_PlayButton, Localize("Play", "Start menu"), 0, &Button, BUTTONFLAG_LEFT, g_Config.m_ClShowStartMenuImages ? "play_game" : nullptr, IGraphics::CORNER_ALL, Rounding, 0.5f, ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)) || Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER) || CheckHotKey(KEY_P))
+	const int PlayChecked = Structured ? 1 : 0;
+	if(GameClient()->m_Menus.DoButton_Menu(&s_PlayButton, Localize("Play", "Start menu"), PlayChecked, &Button, BUTTONFLAG_LEFT, g_Config.m_ClShowStartMenuImages ? "play_game" : nullptr, IGraphics::CORNER_ALL, Rounding, 0.5f, ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)) || Ui()->ConsumeHotkey(CUi::HOTKEY_ENTER) || CheckHotKey(KEY_P))
 	{
 		NewPage = g_Config.m_UiPage >= CMenus::PAGE_INTERNET && g_Config.m_UiPage <= CMenus::PAGE_FAVORITE_COMMUNITY_5 ? g_Config.m_UiPage : CMenus::PAGE_INTERNET;
 	}
@@ -235,21 +292,23 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	str_format(aTBuf, sizeof(aTBuf), CLIENT_NAME " %s - %s", CLIENT_RELEASE_VERSION, TCLocalize("Código Abierto"));
 	Ui()->DoLabel(&TClientVersion, aTBuf, 14.0f, TEXTALIGN_MR);
 	CUIRect UpdateToDateText;
-	MainView.HSplitTop(15.0f, &UpdateToDateText, nullptr);
+	MainView.HSplitTop(15.0f, &UpdateToDateText, &MainView);
 	UpdateToDateText.VSplitRight(40.0f, &UpdateToDateText, nullptr);
-	const auto UpState = GameClient()->m_TClient.GetUpdateState();
-	if(UpState == CTClient::UPDATE_STATE_CHECKING)
+	RenderUpdaterStatusText(UpdateToDateText, 14.0f, TEXTALIGN_MR);
+
+	CUIRect VersionsBtnRow, VersionsBtn;
+	MainView.HSplitTop(6.0f, nullptr, &MainView);
+	MainView.HSplitTop(22.0f, &VersionsBtnRow, nullptr);
+	VersionsBtnRow.VSplitRight(40.0f, &VersionsBtnRow, nullptr);
+	VersionsBtnRow.VSplitRight(115.0f, nullptr, &VersionsBtn);
+	static CButtonContainer s_VersionManagerButton;
+	if(GameClient()->m_Menus.DoButton_Menu(&s_VersionManagerButton, TCLocalize("Versiones"), 0, &VersionsBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.24f, 0.30f, 0.48f, 0.65f)))
 	{
-		Ui()->DoLabel(&UpdateToDateText, TCLocalize("(Buscando actualizacion...)"), 14.0f, TEXTALIGN_MR);
+		m_ShowVersionManagerModal = true;
+		if(!GameClient()->m_TClient.m_FetchedTClientInfo)
+			GameClient()->m_TClient.FetchTClientInfo(false);
 	}
-	else if(UpState == CTClient::UPDATE_STATE_AVAILABLE || GameClient()->m_TClient.NeedUpdate())
-	{
-		Ui()->DoLabel(&UpdateToDateText, TCLocalize("(Actualizacion disponible)"), 14.0f, TEXTALIGN_MR);
-	}
-	else if(GameClient()->m_TClient.m_FetchedTClientInfo)
-	{
-		Ui()->DoLabel(&UpdateToDateText, TCLocalize("(Ultima version)"), 14.0f, TEXTALIGN_MR);
-	}
+	GameClient()->m_Tooltips.DoToolTip(&s_VersionManagerButton, &VersionsBtn, TCLocalize("Elegir e instalar cualquier version o pre-release de AClient"));
 	static CButtonContainer s_ConsoleButton;
 	TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
 	TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE);
@@ -287,7 +346,11 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	{
 		int Percent = GameClient()->m_TClient.GetUpdatePercent();
 		Ui()->RenderProgressBar(UpdateButton, Percent / 100.0f);
-		str_format(aBuf, sizeof(aBuf), Localize("Descargando DDNet.exe: %d%%"), Percent);
+		const char *pDlVer = GameClient()->m_TClient.GetDownloadingVersion();
+		if(pDlVer[0] != '\0')
+			str_format(aBuf, sizeof(aBuf), Localize("Descargando %s: %d%%"), pDlVer, Percent);
+		else
+			str_format(aBuf, sizeof(aBuf), Localize("Descargando DDNet.exe: %d%%"), Percent);
 		TextRender()->TextColor(0.4f, 0.8f, 1.0f, 1.0f);
 	}
 	else if(State == CTClient::UPDATE_STATE_NEED_RESTART)
@@ -297,7 +360,11 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 		{
 			Client()->Restart();
 		}
-		str_copy(aBuf, Localize("AClient actualizado correctamente!"));
+		const char *pDlVer = GameClient()->m_TClient.GetDownloadingVersion();
+		if(pDlVer[0] != '\0')
+			str_format(aBuf, sizeof(aBuf), Localize("AClient %s lista! Reinicia para aplicar."), pDlVer);
+		else
+			str_copy(aBuf, Localize("AClient actualizado correctamente!"));
 		TextRender()->TextColor(0.3f, 1.0f, 0.3f, 1.0f);
 	}
 	else if(State == CTClient::UPDATE_STATE_FAIL)

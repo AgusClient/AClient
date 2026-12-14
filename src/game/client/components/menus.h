@@ -24,6 +24,7 @@
 #include <game/client/components/menus_settings_controls.h>
 #include <game/client/components/menus_start.h>
 #include <game/client/components/skins7.h>
+#include <game/client/components/tclient/aclient_theme.h>
 #include <game/client/components/tclient/warlist.h>
 #include <game/client/lineinput.h>
 #include <game/client/ui.h>
@@ -80,6 +81,10 @@ public:
 	ColorRGBA GetColorX(float Alpha = 1.0f) const;
 	ColorRGBA GetColorBorder(float Alpha = 1.0f) const;
 	ColorRGBA GetColorBg(float Alpha = -1.0f) const;
+	bool IsOledUi() const;
+	bool IsStructuredUi() const;
+	float OledAlpha() const;
+	AcTheme::SAcThemePalette GetActiveTheme() const;
 
 private:
 	CUi::SColorPickerPopupContext m_ColorPickerPopupContext;
@@ -776,6 +781,7 @@ public:
 		ACLIENT_TAB_GAMES,
 		ACLIENT_TAB_MOD,
 		ACLIENT_TAB_HUD,
+		ACLIENT_TAB_APPEARANCE,
 		NUM_ACLIENT_TABS
 	};
 
@@ -908,6 +914,7 @@ public:
 	void ShowQuitPopup();
 	void JoinTutorial();
 	float RenderPlayerConfigsPanel(CUIRect Area, bool IsModal = false, bool *pCloseRequested = nullptr);
+	float RenderAClientUpdaterPanel(CUIRect Area, bool IsModal = false, bool *pCloseRequested = nullptr);
 
 private:
 	CCommunityIcons m_CommunityIcons;
@@ -938,6 +945,7 @@ private:
 	void RenderSettingsAClientMod(CUIRect MainView);
 	void RenderSettingsAClientProfiles(CUIRect MainView);
 	void RenderSettingsAClientHud(CUIRect MainView);
+	void RenderSettingsAClientAppearance(CUIRect MainView);
 	void RenderSettingsTClientProfiles(CUIRect MainView);
 	void RenderSettingsTClientConfigs(CUIRect MainView);
 	void RenderTeeCute(const CAnimState *pAnim, const CTeeRenderInfo *pInfo, int Emote, vec2 Dir, vec2 Pos, bool CuteEyes, float Alpha = 1.0f);

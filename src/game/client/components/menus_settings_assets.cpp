@@ -1779,21 +1779,30 @@ void CMenus::RenderSettingsAssets(CUIRect MainView)
 	MainView.HSplitTop(20.0f, &TabBar, &MainView);
 	const float TabWidth = TabBar.w / (float)NUMBER_OF_ASSETS_TABS;
 	static CButtonContainer s_aPageTabs[NUMBER_OF_ASSETS_TABS] = {};
+	const int aTabOrder[NUMBER_OF_ASSETS_TABS] = {
+		ASSETS_TAB_ENTITIES,
+		ASSETS_TAB_GAME,
+		ASSETS_TAB_DOWNLOADED_GAME,
+		ASSETS_TAB_EMOTICONS,
+		ASSETS_TAB_PARTICLES,
+		ASSETS_TAB_HUD,
+		ASSETS_TAB_EXTRAS};
 	const char *apTabNames[NUMBER_OF_ASSETS_TABS] = {
 		Localize("Entities"),
 		Localize("Game"),
+		Localize("Descargas"),
 		Localize("Emoticons"),
 		Localize("Particles"),
 		Localize("HUD"),
-		Localize("Extras"),
-		Localize("Descargas")};
+		Localize("Extras")};
 
-	for(int Tab = ASSETS_TAB_ENTITIES; Tab < NUMBER_OF_ASSETS_TABS; ++Tab)
+	for(int i = 0; i < NUMBER_OF_ASSETS_TABS; ++i)
 	{
+		const int Tab = aTabOrder[i];
 		CUIRect Button;
 		TabBar.VSplitLeft(TabWidth, &Button, &TabBar);
-		const int Corners = Tab == ASSETS_TAB_ENTITIES ? IGraphics::CORNER_L : (Tab == NUMBER_OF_ASSETS_TABS - 1 ? IGraphics::CORNER_R : IGraphics::CORNER_NONE);
-		if(DoButton_MenuTab(&s_aPageTabs[Tab], apTabNames[Tab], s_CurCustomTab == Tab, &Button, Corners, nullptr, nullptr, nullptr, nullptr, 4.0f))
+		const int Corners = i == 0 ? IGraphics::CORNER_L : (i == NUMBER_OF_ASSETS_TABS - 1 ? IGraphics::CORNER_R : IGraphics::CORNER_NONE);
+		if(DoButton_MenuTab(&s_aPageTabs[Tab], apTabNames[i], s_CurCustomTab == Tab, &Button, Corners, nullptr, nullptr, nullptr, nullptr, 4.0f))
 		{
 			s_CurCustomTab = Tab;
 		}

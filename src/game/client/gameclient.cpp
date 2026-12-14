@@ -5277,6 +5277,35 @@ vec2 CGameClient::GetFastInputPos(int ClientId)
 	return Pos;
 }
 
+/*
+ * NOTA DE FIX - BUGS DE AIR-HOOK CON HOOK OFFSET ALTO (NO BORRAR):
+ * Estado activo: fix O(1) de 75dd318 reaplicado sobre el calculo/rangos de
+ * Hook offset de v2.8.9 (sin LastActiveTick ni buffers de retencion artificial).
+ *
+ * Referencia historica si se vuelve a modificar en el futuro:
+ *   1) Air-hook invisible: en fisica DDNet, un hook al aire o contra pared
+ *      no hookeable solo vive ~3-7 ticks (HOOK_FLYING -> HOOK_RETRACT_START..END)
+ *      antes de quedar en HOOK_RETRACTED (-1) mientras se mantiene clic derecho.
+ *      Con Hook offset alto (ac_tick_input_hook_amount), PredTick ya cae en
+ *      HOOK_RETRACTED desde el primer frame y el hook nunca se ve si solo se
+ *      oculta cuando State1 <= 0.
+ *   2) Hook repetido / multiples lanzamientos al mantener clic derecho:
+ *      ocurre si se agrega un fallback artificial (LastActiveTick / buffer
+ *      m_aPredLastActiveHookTick) durante HOOK_RETRACTED, o si se cambia a
+ *      RecoveryTick recien cuando State1 == HOOK_RETRACTED (con offsets de
+ *      ~4-7 ticks salta hacia atras en el tiempo y reproduce el hook otra vez).
+ *
+ * Regla de fix en O(1):
+ *   - State1 == HOOK_IDLE: ocultar de inmediato (OutHookActive = false).
+ *   - State1 == HOOK_GRABBED: dejar PredTick completo (Hook offset) para agarre
+ *     instantaneo en bloques y tees.
+ *   - State1 != HOOK_GRABBED y PredTick > BaseTick: usar siempre una unica linea
+ *     temporal monotona RecoveryOffsetTicks = clamp(MoveOffsetTicks, 1.0f, 3.0f)
+ *     cuando sea menor a FastInputOffsetTicks (nunca esperar a HOOK_RETRACTED).
+ *   - Si tras ese muestreo State1 <= 0 (HOOK_RETRACTED o HOOK_IDLE): ocultar de
+ *     inmediato (OutHookActive = false). NO reintroducir LastActiveTick ni buffers
+ *     de retencion artificial del hook.
+ */
 bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutHookActive, bool &OutHookGrabbed, vec2 &OutGrabbedHookPos, int &OutHookedPlayer)
 {
 	OutHookedPlayer = -1;
@@ -5297,13 +5326,12 @@ bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutH
 
 	const float FastInputOffsetTicks = IsLocalForFastInput ? AcInputs::EffectiveOffsetTicksHook(false) : AcInputs::EffectiveOffsetTicks(true);
 	const int FastInputTicks = IsLocalForFastInput ? AcInputs::PredictionTicks(FastInputOffsetTicks) : AcInputs::PredictionTicksOthers(FastInputOffsetTicks);
-	const bool SplitHookZeroOverride = IsLocalForFastInput && g_Config.m_AcInputSplitHookMove && AcInputs::EffectiveOffsetTicksMove(false) > 0.0f;
-	if(FastInputTicks <= 0 && !SplitHookZeroOverride)
+	if(FastInputTicks <= 0)
 		return false;
 
 	const int BaseTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	const float BaseIntra = std::clamp(Client()->PredIntraGameTick(g_Config.m_ClDummy), 0.0f, 1.0f);
-	float PredIntraTick = BaseIntra;
+	float PredIntraTick = Client()->PredIntraGameTick(g_Config.m_ClDummy);
 	int PredTick = BaseTick;
 	AcInputs::ApplyOffset(FastInputOffsetTicks, PredTick, PredIntraTick);
 
@@ -5331,33 +5359,6 @@ bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutH
 		return true;
 	}
 
-	/*
-	 * NOTA DE FIX - BUGS DE AIR-HOOK CON HOOK OFFSET ALTO (NO BORRAR):
-	 *
-	 * Existen dos fallos opuestos que aparecen al tocar esta funcion:
-	 *   1) Air-hook invisible: en fisica DDNet, un hook al aire o contra pared
-	 *      no hookeable solo vive ~3-7 ticks (HOOK_FLYING -> HOOK_RETRACT_START..END)
-	 *      antes de quedar en HOOK_RETRACTED (-1) mientras se mantiene clic derecho.
-	 *      Con Hook offset alto (ac_tick_input_hook_amount), PredTick ya cae en
-	 *      HOOK_RETRACTED desde el primer frame y el hook nunca se ve si solo se
-	 *      oculta cuando State1 <= 0.
-	 *   2) Hook repetido / multiples lanzamientos al mantener clic derecho:
-	 *      ocurre si se agrega un fallback artificial (LastActiveTick / buffer
-	 *      m_aPredLastActiveHookTick) durante HOOK_RETRACTED, o si se cambia a
-	 *      RecoveryTick recien cuando State1 == HOOK_RETRACTED (con offsets de
-	 *      ~4-7 ticks salta hacia atras en el tiempo y reproduce el hook otra vez).
-	 *
-	 * Regla de fix para mantener ambos casos resueltos en O(1):
-	 *   - State1 == HOOK_IDLE: ocultar de inmediato (OutHookActive = false).
-	 *   - State1 == HOOK_GRABBED: dejar PredTick completo (Hook offset) para agarre
-	 *     instantaneo en bloques y tees.
-	 *   - State1 != HOOK_GRABBED y PredTick > BaseTick: usar siempre una unica linea
-	 *     temporal monotona RecoveryOffsetTicks = clamp(MoveOffsetTicks, 1.0f, 3.0f)
-	 *     cuando sea menor a FastInputOffsetTicks (nunca esperar a HOOK_RETRACTED).
-	 *   - Si tras ese muestreo State1 <= 0 (HOOK_RETRACTED o HOOK_IDLE): ocultar de
-	 *     inmediato (OutHookActive = false). NO reintroducir LastActiveTick ni buffers
-	 *     de retencion artificial del hook.
-	 */
 	if(State1 != HOOK_GRABBED && PredTick > BaseTick)
 	{
 		const float MoveOffsetTicks = IsLocalForFastInput ? AcInputs::EffectiveOffsetTicksMove(false) : FastInputOffsetTicks;

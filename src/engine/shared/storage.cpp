@@ -25,10 +25,84 @@ class CStorage : public IStorage
 {
 	char m_aaStoragePaths[MAX_PATHS][IO_MAX_PATH_LENGTH];
 	int m_NumPaths = 0;
+	int m_ReadOnlyPathStart = -1;
 	char m_aUserdir[IO_MAX_PATH_LENGTH] = "";
 	char m_aDatadir[IO_MAX_PATH_LENGTH] = "";
 	char m_aCurrentdir[IO_MAX_PATH_LENGTH] = "";
 	char m_aBinarydir[IO_MAX_PATH_LENGTH] = "";
+
+	bool IsReadOnlyType(int Type) const
+	{
+		return m_ReadOnlyPathStart >= 0 && Type >= m_ReadOnlyPathStart;
+	}
+
+	static bool PathsEqual(const char *pA, const char *pB)
+	{
+		if(!pA || !pB)
+			return false;
+		char aNormA[IO_MAX_PATH_LENGTH];
+		char aNormB[IO_MAX_PATH_LENGTH];
+		auto Normalize = [](const char *pSrc, char *pDst, size_t DstSize) {
+			str_copy(pDst, pSrc, DstSize);
+			int Len = str_length(pDst);
+			for(int i = 0; i < Len; ++i)
+			{
+				if(pDst[i] == '\\')
+					pDst[i] = '/';
+			}
+			while(Len > 1 && pDst[Len - 1] == '/')
+				pDst[--Len] = '\0';
+		};
+		Normalize(pA, aNormA, sizeof(aNormA));
+		Normalize(pB, aNormB, sizeof(aNormB));
+#if defined(CONF_FAMILY_WINDOWS)
+		return str_comp_nocase(aNormA, aNormB) == 0;
+#else
+		return str_comp(aNormA, aNormB) == 0;
+#endif
+	}
+
+	bool HasPath(const char *pPath) const
+	{
+		for(int i = 0; i < m_NumPaths; ++i)
+		{
+			if(PathsEqual(m_aaStoragePaths[i], pPath))
+				return true;
+		}
+		return false;
+	}
+
+	bool ShouldMountReadOnlyDdnetDir()
+	{
+		IOHANDLE File = OpenFile("settings_aclient.cfg", IOFLAG_READ, TYPE_SAVE);
+		if(!File)
+			return true;
+
+		bool Enabled = true;
+		CLineReader LineReader;
+		if(LineReader.OpenFile(File))
+		{
+			while(const char *pRawLine = LineReader.Get())
+			{
+				const char *pLine = str_skip_whitespaces_const(pRawLine);
+				if(!pLine)
+					continue;
+				if(const char *pVal = str_startswith(pLine, "ac_ddnet_files"))
+				{
+					pVal = str_skip_whitespaces_const(pVal);
+					if(pVal && pVal[0] == '0')
+						Enabled = false;
+					else if(pVal && pVal[0] == '1')
+						Enabled = true;
+				}
+			}
+		}
+		else
+		{
+			io_close(File);
+		}
+		return Enabled;
+	}
 
 public:
 	bool Init(EInitializationType InitializationType, int NumArgs, const char **ppArguments)
@@ -52,6 +126,18 @@ public:
 			{
 				return false;
 			}
+		}
+
+		if(InitializationType == EInitializationType::CLIENT &&
+			m_aUserdir[0] != '\0' &&
+			fs_is_dir(m_aUserdir) &&
+			!HasPath(m_aUserdir) &&
+			m_NumPaths < MAX_PATHS &&
+			ShouldMountReadOnlyDdnetDir())
+		{
+			m_ReadOnlyPathStart = m_NumPaths;
+			str_copy(m_aaStoragePaths[m_NumPaths++], m_aUserdir);
+			log_info("storage", "added read-only DDNet user path '%s'", m_aUserdir);
 		}
 
 		if(InitializationType == EInitializationType::BASIC)
@@ -510,6 +596,12 @@ public:
 	{
 		TranslateType(Type, pFilename);
 
+		if((Flags & IOFLAG_WRITE) != 0 && IsReadOnlyType(Type))
+		{
+			log_warn("storage", "not writing '%s': path is read-only (DDNet folder)", pFilename);
+			return nullptr;
+		}
+
 		dbg_assert((Flags & IOFLAG_WRITE) == 0 || Type == TYPE_SAVE || Type == TYPE_ABSOLUTE, "IOFLAG_WRITE only usable with TYPE_SAVE and TYPE_ABSOLUTE");
 
 		char aBuffer[IO_MAX_PATH_LENGTH];
@@ -807,6 +899,11 @@ public:
 	bool RemoveFile(const char *pFilename, int Type) override
 	{
 		dbg_assert(Type == TYPE_ABSOLUTE || (Type >= TYPE_SAVE && Type < m_NumPaths), "Type invalid");
+		if(IsReadOnlyType(Type))
+		{
+			log_warn("storage", "not modifying '%s': path is read-only (DDNet folder)", pFilename);
+			return false;
+		}
 
 		char aBuffer[IO_MAX_PATH_LENGTH];
 		GetPath(Type, pFilename, aBuffer, sizeof(aBuffer));
@@ -817,6 +914,11 @@ public:
 	bool RemoveFolder(const char *pFilename, int Type) override
 	{
 		dbg_assert(Type == TYPE_ABSOLUTE || (Type >= TYPE_SAVE && Type < m_NumPaths), "Type invalid");
+		if(IsReadOnlyType(Type))
+		{
+			log_warn("storage", "not modifying '%s': path is read-only (DDNet folder)", pFilename);
+			return false;
+		}
 
 		char aBuffer[IO_MAX_PATH_LENGTH];
 		GetPath(Type, pFilename, aBuffer, sizeof(aBuffer));
@@ -835,6 +937,11 @@ public:
 	bool RenameFile(const char *pOldFilename, const char *pNewFilename, int Type) override
 	{
 		dbg_assert(Type >= TYPE_SAVE && Type < m_NumPaths, "Type invalid");
+		if(IsReadOnlyType(Type))
+		{
+			log_warn("storage", "not modifying '%s': path is read-only (DDNet folder)", pOldFilename);
+			return false;
+		}
 
 		char aOldBuffer[IO_MAX_PATH_LENGTH];
 		char aNewBuffer[IO_MAX_PATH_LENGTH];
@@ -863,6 +970,11 @@ public:
 	bool CreateFolder(const char *pFoldername, int Type) override
 	{
 		dbg_assert(Type >= TYPE_SAVE && Type < m_NumPaths, "Type invalid");
+		if(IsReadOnlyType(Type))
+		{
+			log_warn("storage", "not modifying '%s': path is read-only (DDNet folder)", pFoldername);
+			return false;
+		}
 
 		char aBuffer[IO_MAX_PATH_LENGTH];
 		GetPath(Type, pFoldername, aBuffer, sizeof(aBuffer));

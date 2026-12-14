@@ -37,6 +37,8 @@ MACRO_CONFIG_INT(AcMiniStatboardScale, ac_mini_statboard_scale, 70, 20, 200, CFG
 MACRO_CONFIG_INT(AcMiniStatboardOpacity, ac_mini_statboard_opacity, 60, 0, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Mini statboard background opacity")
 MACRO_CONFIG_INT(AcMiniStatboardX, ac_mini_statboard_x, 95, 0, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Mini statboard HUD X position percent")
 MACRO_CONFIG_INT(AcMiniStatboardY, ac_mini_statboard_y, 50, 0, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Mini statboard HUD Y position percent")
+MACRO_CONFIG_INT(AcMiniStatboardCustomFilter, ac_mini_statboard_custom_filter, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show only yourself and selected players in the Mini Statboard overlay")
+MACRO_CONFIG_STR(AcMiniStatboardFilterNames, ac_mini_statboard_filter_names, 512, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Semicolon-separated player names shown when custom Mini Statboard filter is enabled")
 
 // Fast Practice
 MACRO_CONFIG_INT(AcFastPracticeGhostAlpha, ac_fast_practice_ghost_alpha, 45, 0, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Ghost transparency percentage in Fast Practice mode")
@@ -73,6 +75,7 @@ MACRO_CONFIG_INT(AcOptimizerFpsFogCullMapTiles, ac_optimizer_fps_fog_cull_map_ti
 MACRO_CONFIG_INT(AcOptimizerFpsFogRenderRect, ac_optimizer_fps_fog_render_rect, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Draw outline box showing the FPS Fog area (debug)")
 MACRO_CONFIG_INT(AcOptimizerHighPriority, ac_optimizer_high_priority, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Set DDNet process priority to High in Windows")
 MACRO_CONFIG_INT(AcOptimizerDiscordNormalPriority, ac_optimizer_discord_normal_priority, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Keep Discord process priority at Normal in Windows when optimizer is active")
+MACRO_CONFIG_INT(AcTimerResolution, ac_timer_resolution, 0, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Windows timer resolution mode (0=Default, 1=1.0ms, 2=Max 0.5ms)")
 
 // Fast Input Prediction Modes & Amounts
 MACRO_CONFIG_INT(AcConfigVersion, ac_config_version, 0, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "AClient default configuration version")
@@ -118,8 +121,8 @@ MACRO_CONFIG_INT(AcFastInputOthersAmount, ac_fast_input_others_amount, 10, 1, 40
 
 // Split Hook and Move input prediction
 MACRO_CONFIG_INT(AcInputSplitHookMove, ac_input_split_hook_move, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Decouple hook prediction offset from A/D movement offset")
-MACRO_CONFIG_INT(AcFastInputHookAmount, ac_fast_input_hook_amount, 20, 0, 40, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fast input hook prediction offset in ms")
-MACRO_CONFIG_INT(AcTickInputHookAmount, ac_tick_input_hook_amount, 100, 0, 10000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Hook prediction offset for advanced tick modes in 0.01 ticks")
+MACRO_CONFIG_INT(AcFastInputHookAmount, ac_fast_input_hook_amount, 20, 1, 40, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fast input hook prediction offset in ms")
+MACRO_CONFIG_INT(AcTickInputHookAmount, ac_tick_input_hook_amount, 100, 0, 3000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Hook prediction offset for advanced tick modes in 0.01 ticks")
 
 // Best Mode
 MACRO_CONFIG_INT(AcBestInputAmount, ac_best_input_amount, 100, 0, 1000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Best input prediction amount in 0.01 ticks")
@@ -212,11 +215,22 @@ MACRO_CONFIG_STR(AcSoundPack, ac_sound_pack, 128, "default", CFGFLAG_CLIENT | CF
 
 // Theme & UI Style
 MACRO_CONFIG_INT(AcModernUi, ac_modern_ui, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable AClient modern dark-glass UI with customizable accent")
+MACRO_CONFIG_INT(AcUiThemePreset, ac_ui_theme_preset, 2, 0, 7, CFGFLAG_CLIENT | CFGFLAG_SAVE, "AClient global menu theme preset (0=Classic, 1=OLED Pure, 2=Obsidian Dark, 3=Violet Glass, 4=Light, 5=High Contrast, 6=Custom Modern, 7=Midnight Cyan)")
+MACRO_CONFIG_INT(AcOledUiAlpha, ac_oled_ui_alpha, 88, 60, 98, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Structured theme panel opacity percentage (60-98)")
+MACRO_CONFIG_INT(AcThemeCustomEnabled, ac_theme_custom_enabled, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Apply custom swatch color overrides to the active structured UI theme")
+MACRO_CONFIG_COL(AcThemeBgColor, ac_theme_bg_color, 0, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Custom background color for structured UI theme")
+MACRO_CONFIG_COL(AcThemeSurfaceColor, ac_theme_surface_color, 0, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Custom surface color for structured UI theme")
+MACRO_CONFIG_COL(AcThemeAccentColor, ac_theme_accent_color, 0, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Custom accent color for structured UI theme")
+MACRO_CONFIG_INT(AcMenuPacing, ac_menu_pacing, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Limit FPS in offline menus to monitor refresh rate (30 FPS unfocused, 0 FPS minimized)")
+MACRO_CONFIG_INT(AcDdnetFiles, ac_ddnet_files, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Also read skins, assets, maps and demos from the DDNet user folder in read-only mode (from next start)")
 MACRO_CONFIG_COL(AcThemeColor, ac_theme_color, 12050856, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Color de acento del tema AClient (bordes, botones y marcas X)")
 MACRO_CONFIG_COL(AcColorX, ac_color_x, 12050856, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Color de la marca X en opciones ON/OFF")
 MACRO_CONFIG_COL(AcColorBorder, ac_color_border, 12050856, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Color de los bordes del bloque/tarjeta")
 MACRO_CONFIG_COL(AcColorBg, ac_color_bg, 3215086858, CFGFLAG_CLIENT | CFGFLAG_SAVE | CFGFLAG_COLALPHA, "Color del fondo del bloque/tarjeta")
 MACRO_CONFIG_COL(AcColorDetails, ac_color_details, 12050856, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Color de detalles y subrayado de pestañas")
+
+// Auto-Updater & Version Manager
+MACRO_CONFIG_INT(AcUpdaterShowPrereleases, ac_updater_show_prereleases, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show and allow downloading pre-release versions in AClient updater")
 // Tee Skin Downloads
 MACRO_CONFIG_INT(AcDownloadSkinsFrozen, ac_download_skins_frozen, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Descargar skins del tee solo cuando estoy freezeado")
 MACRO_CONFIG_INT(AcShowInMenuIcon, ac_show_in_menu_icon, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Mostrar logo/icono de opciones arriba del tee al presionar escape o abrir el menu")
@@ -240,7 +254,7 @@ MACRO_CONFIG_INT(AcHookedTileOpacity, ac_hooked_tile_opacity, 35, 5, 100, CFGFLA
 MACRO_CONFIG_INT(AcHookedTileRgb, ac_hooked_tile_rgb, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Modo Rainbow RGB animado en el bloque enganchado")
 MACRO_CONFIG_INT(AcHookedTileSpeed, ac_hooked_tile_speed, 25, 1, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Velocidad de ciclo Rainbow RGB en el bloque enganchado")
 MACRO_CONFIG_INT(AcHookedTileOthers, ac_hooked_tile_others, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Mostrar iluminacion en bloques hookeados por otros jugadores")
-MACRO_CONFIG_INT(AcShowRemoteEntitiesOnHook, ac_show_remote_entities_on_hook, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Mostrar entidades remotas (Supabase) en bloques hookeados por otros jugadores")
+MACRO_CONFIG_INT(AcShowRemoteEntitiesOnHook, ac_show_remote_entities_on_hook, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Mostrar entidades remotas (Supabase) en bloques hookeados por otros jugadores")
 MACRO_CONFIG_STR(ClDummyAssetEntities, cl_dummy_asset_entities, 64, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Custom entities pack for dummy player (used for testing hooked tile replacement)")
 
 // Media Background
@@ -333,4 +347,10 @@ MACRO_CONFIG_COL(BcShowRealHitboxColor, bc_show_real_hitbox_color, 0xFFFFFFFFU, 
 // Snap Tap (BestClient)
 MACRO_CONFIG_INT(BcSnapTap, bc_snap_tap, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable Snap Tap for opposite left/right inputs")
 MACRO_CONFIG_INT(BcSnapTapDelay, bc_snap_tap_delay, 0, 0, 200, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Snap Tap direction switch delay in milliseconds (0 = off)")
+
+// Tee Color Finish Styles (AClient)
+MACRO_CONFIG_INT(AcTeeFinishMode, ac_tee_finish_mode, 0, 0, 5, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Tee visual color finish (0=Off, 1=Pastel, 2=Glossy, 3=Metallic, 4=Neon, 5=Matte)")
+MACRO_CONFIG_INT(AcTeeFinishStrength, ac_tee_finish_strength, 75, 10, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Tee visual finish intensity percent (10-100)")
+MACRO_CONFIG_INT(AcTeeFinishTarget, ac_tee_finish_target, 2, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Who the tee finish applies to (0=Own, 1=Others, 2=All)")
+MACRO_CONFIG_INT(AcTeeFinishAnim, ac_tee_finish_anim, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Animate metallic/glossy specular sheen on tees")
 
