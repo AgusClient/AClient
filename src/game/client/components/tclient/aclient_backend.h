@@ -14,6 +14,8 @@ namespace AClientBackend
 	constexpr const char *API_KEY_HEADER = "apikey: sb_publishable_pvDz7mWQ0e2qD4Q9tkyNKw_KEHQx8L6";
 	constexpr const char *AUTH_BEARER_HEADER = "Authorization: Bearer sb_publishable_pvDz7mWQ0e2qD4Q9tkyNKw_KEHQx8L6";
 	constexpr const char *USER_AGENT_HEADER = "User-Agent: AClient";
+	constexpr const char *VOICE_TEXT_WORKER_URL = "https://dry-water-e748.agus-maya52.workers.dev/api/transcribe";
+	constexpr const char *GROQ_TRANSCRIBE_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
 
 	inline void ApplyDownloadSpeedLimit(const std::shared_ptr<IHttpRequest> &pRequest, int64_t MaxResponseBytes = 0)
 	{

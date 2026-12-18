@@ -2648,6 +2648,12 @@ void CMenus::SetActive(bool Active)
 void CMenus::OnShutdown()
 {
 	m_CommunityIcons.Shutdown();
+	m_AssetCatalog.Shutdown(*this);
+}
+
+void CMenus::OnUpdate()
+{
+	m_AssetCatalog.Update(*this);
 }
 
 bool CMenus::OnCursorMove(float x, float y, IInput::ECursorType CursorType)

@@ -1945,7 +1945,7 @@ void CAClientGameSkins::OnRender()
 						GameClient()->m_aClients[i].m_IsAClient = true;
 				}
 			}
-			if(GameClient()->m_aClients[i].m_aAClientVersion[0] == '\0' && !m_mRemotePlayerVersions.empty())
+			if(GameClient()->m_aClients[i].m_IsAClient && GameClient()->m_aClients[i].m_aAClientVersion[0] == '\0' && !m_mRemotePlayerVersions.empty())
 			{
 				auto itVer = m_mRemotePlayerVersions.find(pPlName);
 				if(itVer == m_mRemotePlayerVersions.end())

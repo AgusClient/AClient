@@ -91,6 +91,7 @@
 #include "components/tclient/aclient_gameskins.h"
 #include "components/tclient/aclient_music_share.h"
 #include "components/tclient/aclient_voice.h"
+#include "components/tclient/aclient_voice_text.h"
 #include "components/tclient/hud_layout.h"
 #include "components/tclient/hud_editor.h"
 #include "components/tclient/gradient.h"
@@ -255,6 +256,7 @@ public:
 	CAClientConfigSync m_AClientConfigSync;
 	CAClientGameSkins m_AClientGameSkins;
 	CAClientVoice m_AClientVoice;
+	CAClientVoiceText m_AClientVoiceText;
 	CAClientMusicShare m_AClientMusicShare;
 	CHudEditor m_HudEditor;
 	CAcGradient m_AcGradient;
@@ -661,6 +663,7 @@ public:
 		IGraphics::CTextureHandle m_CustomEntitiesTexture;
 		int m_TrackedTeleCheckpoint = 0;
 		bool m_TrackedTelePrevValid = false;
+		int m_TrackedTelePrevTileIdx = -1;
 		vec2 m_TrackedTelePrevPos = vec2(0.0f, 0.0f);
 
 		int ClientId() const { return m_ClientId; }

@@ -148,10 +148,21 @@ bool CSnapTap::ComputeBlockedByCommunity() const
 			       str_find_nocase(pGameType, "0xf") != nullptr);
 	};
 
+	const auto State = Client()->State();
+	auto IsFoxNet = [State](const CServerInfo &Info) {
+		if(State == IClient::STATE_OFFLINE || State == IClient::STATE_DEMOPLAYBACK)
+			return false;
+		return str_comp_nocase(Info.m_aCommunityId, "foxnet") == 0 ||
+		       (str_endswith_nocase(Info.m_aName, " [foxnet.tw]") != nullptr &&
+			       (str_comp_nocase(Info.m_aGameType, "FoxNet Gores") == 0 ||
+				       str_comp_nocase(Info.m_aGameType, "FoxNetwork") == 0));
+	};
+
 	const CServerInfo &ServerInfo = Client()->ServerInfo();
-	if(IsBlockedGameType(ServerInfo.m_aGameType) || IsBlockedGameType(GameClient()->m_GameInfo.m_aGameType))
+	if(IsBlockedGameType(ServerInfo.m_aGameType) || IsFoxNet(ServerInfo) || IsBlockedGameType(GameClient()->m_GameInfo.m_aGameType))
 		return true;
-	if(GameClient()->m_ConnectServerInfo.has_value() && IsBlockedGameType(GameClient()->m_ConnectServerInfo->m_aGameType))
+	if(GameClient()->m_ConnectServerInfo.has_value() &&
+		(IsBlockedGameType(GameClient()->m_ConnectServerInfo->m_aGameType) || IsFoxNet(*GameClient()->m_ConnectServerInfo)))
 		return true;
 
 	const char *pCommunityId = nullptr;
@@ -173,7 +184,7 @@ bool CSnapTap::ComputeBlockedByCommunity() const
 		if(pCommunityId == nullptr && pEntry->m_Info.m_aCommunityId[0] != '\0' &&
 			str_comp_nocase(pEntry->m_Info.m_aCommunityId, IServerBrowser::COMMUNITY_DDNET) == 0)
 			return true;
-		if(IsBlockedGameType(pEntry->m_Info.m_aGameType))
+		if(IsBlockedGameType(pEntry->m_Info.m_aGameType) || IsFoxNet(pEntry->m_Info))
 			return true;
 	}
 

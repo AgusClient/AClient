@@ -619,7 +619,58 @@ if(NOT TARGET_OS STREQUAL "emscripten")
   find_package(Curl)
 endif()
 if(CLIENT AND VIDEORECORDER)
-  find_package(FFMPEG)
+  set(FFMPEG_FOUND FALSE)
+  set(FFMPEG_BUNDLED FALSE)
+  set(FFMPEG_CUSTOM_STATIC FALSE)
+  set(FFMPEG_COPY_FILES)
+  set(FFMPEG_LIBRARIES "")
+  set(FFMPEG_INCLUDE_DIRS "")
+
+  if(TARGET_OS STREQUAL "windows" AND NOT MINGW)
+    set(FFMPEG_CUSTOM_ROOT "${PROJECT_SOURCE_DIR}/noxy-libs/ffmpeg-msvc")
+    if(EXISTS "${FFMPEG_CUSTOM_ROOT}/include/libavcodec/avcodec.h" AND
+       EXISTS "${FFMPEG_CUSTOM_ROOT}/lib/avformat.lib" AND
+       EXISTS "${FFMPEG_CUSTOM_ROOT}/lib/avcodec.lib" AND
+       EXISTS "${FFMPEG_CUSTOM_ROOT}/lib/avutil.lib" AND
+       EXISTS "${FFMPEG_CUSTOM_ROOT}/lib/swscale.lib" AND
+       EXISTS "${FFMPEG_CUSTOM_ROOT}/lib/swresample.lib")
+      set(FFMPEG_INCLUDE_DIRS "${FFMPEG_CUSTOM_ROOT}/include")
+      set(FFMPEG_LIBRARIES
+        "${FFMPEG_CUSTOM_ROOT}/lib/avformat.lib"
+        "${FFMPEG_CUSTOM_ROOT}/lib/avcodec.lib"
+        "${FFMPEG_CUSTOM_ROOT}/lib/avutil.lib"
+        "${FFMPEG_CUSTOM_ROOT}/lib/swscale.lib"
+        "${FFMPEG_CUSTOM_ROOT}/lib/swresample.lib")
+      set(FFMPEG_FOUND TRUE)
+      set(FFMPEG_CUSTOM_STATIC TRUE)
+      message(STATUS "Using custom FFmpeg from ${FFMPEG_CUSTOM_ROOT}")
+    endif()
+  endif()
+
+  if(NOT FFMPEG_FOUND)
+    unset(FFMPEG_LIBRARIES CACHE)
+    unset(FFMPEG_INCLUDE_DIRS CACHE)
+    unset(FFMPEG_FOUND CACHE)
+    unset(FFMPEG_BUNDLED CACHE)
+    unset(AVCODEC_LIBRARY CACHE)
+    unset(AVFORMAT_LIBRARY CACHE)
+    unset(AVUTIL_LIBRARY CACHE)
+    unset(SWSCALE_LIBRARY CACHE)
+    unset(SWRESAMPLE_LIBRARY CACHE)
+    unset(AVCODEC_INCLUDEDIR CACHE)
+    unset(AVFORMAT_INCLUDEDIR CACHE)
+    unset(AVUTIL_INCLUDEDIR CACHE)
+    unset(SWSCALE_INCLUDEDIR CACHE)
+    unset(SWRESAMPLE_INCLUDEDIR CACHE)
+    find_package(FFMPEG)
+  endif()
+
+  if(NOT FFMPEG_FOUND)
+    message(WARNING "FFmpeg not found, disabling VIDEORECORDER for this configure.")
+    set(VIDEORECORDER OFF CACHE BOOL "Enable video recording support via FFmpeg" FORCE)
+    set(FFMPEG_LIBRARIES "")
+    set(FFMPEG_INCLUDE_DIRS "")
+  endif()
 endif()
 find_package(Freetype)
 if(DOWNLOAD_GTEST)
@@ -2925,9 +2976,15 @@ if(CLIENT)
     components/tclient/aclient_optimizer.h
     components/tclient/aclient_voice.cpp
     components/tclient/aclient_voice.h
+    components/tclient/aclient_voice_text.cpp
+    components/tclient/aclient_voice_text.h
     components/tclient/aclient_music_share.cpp
     components/tclient/aclient_music_share.h
     components/tclient/aclient_single_assets.h
+    components/tclient/asset_catalog.cpp
+    components/tclient/asset_catalog.h
+    components/tclient/better_preview.cpp
+    components/tclient/better_preview.h
     components/tclient/hud_layout.cpp
     components/tclient/hud_layout.h
     components/tclient/hud_editor.cpp
@@ -3287,6 +3344,10 @@ if(CLIENT)
   if(MSVC)
     target_compile_options(game-client PRIVATE /bigobj) # TClient, required for ChaiScript
     target_link_options(game-client PRIVATE /ENTRY:mainCRTStartup)
+    if(VIDEORECORDER AND FFMPEG_CUSTOM_STATIC)
+      # Bundled static FFmpeg objects use /MT; resolve against debug CRT in Debug builds.
+      target_link_options(game-client PRIVATE $<$<CONFIG:Debug>:/NODEFAULTLIB:LIBCMT>)
+    endif()
   endif()
 
   if(WIN32 AND NOT MSVC)

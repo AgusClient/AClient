@@ -264,16 +264,12 @@ void AcInputs::ApplyOffset(float OffsetTicks, int &Tick, float &Intra)
 	if(OffsetTicks <= 0.0f || std::isnan(OffsetTicks) || std::isinf(OffsetTicks) || std::isnan(Intra) || std::isinf(Intra))
 		return;
 
-	Intra = std::clamp(Intra, 0.0f, 0.9999f);
+	const float ClampedIntra = std::clamp(Intra, 0.0f, 0.9999f);
+	const float ShiftedIntra = ClampedIntra + OffsetTicks;
+	const int WholeTicks = (int)std::floor(ShiftedIntra);
 
-	const int WholeTicks = (int)OffsetTicks;
-	const float OffsetIntra = OffsetTicks - WholeTicks;
-
-	const float CombinedIntra = Intra + OffsetIntra;
-	const int CarryOverTicks = (int)CombinedIntra;
-
-	Tick += WholeTicks + CarryOverTicks;
-	Intra = CombinedIntra - CarryOverTicks;
+	Tick += WholeTicks;
+	Intra = std::clamp(ShiftedIntra - WholeTicks, 0.0f, 0.9999f);
 }
 
 float AcInputs::BestInterpolationAmount(float Fraction, float DeltaLength, bool Enable)
@@ -364,7 +360,7 @@ bool AcInputs::AnyOthers()
 
 bool AcInputs::ImmediateOthers()
 {
-	return BestOthers() || SaikoOthers() || DeltaOthers() || AClientOthers() || AX30Others() || AXv2Others() || AXv3Others();
+	return BestOthers() || SaikoOthers() || DeltaOthers() || CloudOthers() || AClientOthers() || AX30Others() || AXv2Others() || AXv3Others();
 }
 
 // =========================================================================

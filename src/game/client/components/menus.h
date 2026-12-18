@@ -25,6 +25,7 @@
 #include <game/client/components/menus_start.h>
 #include <game/client/components/skins7.h>
 #include <game/client/components/tclient/aclient_theme.h>
+#include <game/client/components/tclient/asset_catalog.h>
 #include <game/client/components/tclient/warlist.h>
 #include <game/client/lineinput.h>
 #include <game/client/ui.h>
@@ -49,6 +50,7 @@ enum
 
 class CMenus : public CComponent
 {
+	friend class CAssetCatalog;
 	static ColorRGBA ms_GuiColor;
 	static ColorRGBA ms_ColorTabbarInactiveOutgame;
 	static ColorRGBA ms_ColorTabbarActiveOutgame;
@@ -102,6 +104,7 @@ private:
 	// menus_settings_assets.cpp
 public:
 	void InvalidateAssetsTab(int Tab);
+	void RefreshCatalogAssetList(const char *pCategory);
 
 	struct SCustomItem
 	{
@@ -155,6 +158,7 @@ protected:
 	std::vector<SCustomParticle> m_vParticlesList;
 	std::vector<SCustomHud> m_vHudList;
 	std::vector<SCustomExtras> m_vExtrasList;
+	CAssetCatalog m_AssetCatalog;
 
 	bool m_IsInit = false;
 
@@ -725,6 +729,7 @@ public:
 
 	void OnStateChange(int NewState, int OldState) override;
 	void OnWindowResize() override;
+	void OnUpdate() override;
 	void OnRender() override;
 	bool OnInput(const IInput::CEvent &Event) override;
 	bool OnCursorMove(float x, float y, IInput::ECursorType CursorType) override;

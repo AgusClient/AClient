@@ -2620,17 +2620,7 @@ protected:
 		if(State() == IJob::STATE_ABORTED || m_vData.empty())
 			return;
 
-		m_Success = MediaDecoder::DecodeStaticImageCpu(m_pGraphics, m_vData.data(), m_vData.size(), m_aContextName, m_DecodedFrames, MUSIC_ART_MAX_DIMENSION);
-		if(!m_Success)
-		{
-			SMediaDecodeLimits Limits;
-			Limits.m_MaxDimension = MUSIC_ART_MAX_DIMENSION;
-			Limits.m_MaxFrames = MUSIC_ART_MAX_FRAMES;
-			Limits.m_MaxTotalBytes = 12ull * 1024ull * 1024ull;
-			Limits.m_MaxAnimationDurationMs = 10000;
-			Limits.m_DecodeAllFrames = true;
-			m_Success = MediaDecoder::DecodeImageWithFfmpegCpu(m_pGraphics, m_vData.data(), m_vData.size(), m_aContextName, m_DecodedFrames, Limits);
-		}
+		m_Success = MediaDecoder::DecodeSafeRemoteImageCpu(m_pGraphics, m_vData.data(), m_vData.size(), m_aContextName, m_DecodedFrames, MUSIC_ART_MAX_DIMENSION);
 
 		if(State() == IJob::STATE_ABORTED)
 		{
@@ -4379,6 +4369,7 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 
 	const float Height = HudLayout::CANVAS_HEIGHT;
 	const float Width = Height * Graphics()->ScreenAspect();
+	const CScreenRect PreviousScreen = Graphics()->GetScreen();
 	Graphics()->MapScreenToSize(Width, Height);
 	const auto Layout = HudLayout::Get(HudLayout::MODULE_MUSIC_PLAYER, Width, Height);
 	const float ModuleAlpha = HudLayout::AlphaFactor(HudLayout::MODULE_MUSIC_PLAYER);
@@ -5240,7 +5231,7 @@ void CMusicPlayer::RenderMusicPlayer(bool ForcePreview)
 		GameClient()->RenderTools()->RenderCursor(UiMousePos, CursorSize);
 	}
 
-	Graphics()->MapScreenToSize(Width, Height);
+	Graphics()->MapScreen(PreviousScreen);
 	TextRender()->TextColor(TextRender()->DefaultTextColor());
 	TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
 }

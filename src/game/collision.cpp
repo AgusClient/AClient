@@ -143,6 +143,20 @@ void CCollision::Init(class CLayers *pLayers)
 				}
 			}
 		}
+
+		for(const auto &Entry : m_TeleOuts)
+		{
+			if(Entry.first >= 0 && Entry.first < 256 && !Entry.second.empty())
+				m_apTeleOutsCache[Entry.first] = &Entry.second;
+		}
+		const std::vector<vec2> *pLastCheckOut = nullptr;
+		for(int k = 0; k < 256; ++k)
+		{
+			auto It = m_TeleCheckOuts.find(k);
+			if(It != m_TeleCheckOuts.end() && !It->second.empty())
+				pLastCheckOut = &It->second;
+			m_apTeleCheckOutFallback[k] = pLastCheckOut;
+		}
 	}
 }
 
@@ -159,6 +173,8 @@ void CCollision::Unload()
 	m_TeleOuts.clear();
 	m_TeleCheckOuts.clear();
 	m_TeleOthers.clear();
+	mem_zero(m_apTeleOutsCache, sizeof(m_apTeleOutsCache));
+	mem_zero(m_apTeleCheckOutFallback, sizeof(m_apTeleCheckOutFallback));
 
 	m_pTele = nullptr;
 	m_pSpeedup = nullptr;

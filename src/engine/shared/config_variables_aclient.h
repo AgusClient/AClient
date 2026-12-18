@@ -309,6 +309,14 @@ MACRO_CONFIG_STR(AcVoiceSavedVolumes, ac_voice_saved_volumes, 2048, "", CFGFLAG_
 MACRO_CONFIG_STR(AcVoiceModKey, ac_voice_mod_key, 128, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Saved Voice Chat moderator key")
 MACRO_CONFIG_INT(AcVoiceModMuteMinutes, ac_voice_mod_mute_minutes, 0, 0, 525600, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Voice Chat global moderator mute duration in minutes (0 = permanent)")
 
+// Voice-to-Text Chat Dictation (Groq Whisper via Cloudflare Worker)
+MACRO_CONFIG_INT(AcVoiceTextEnabled, ac_voice_text_enabled, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable push-to-talk voice-to-text chat dictation")
+MACRO_CONFIG_INT(AcVoiceTextChannel, ac_voice_text_channel, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Voice-to-text chat channel (0 = Team only, 1 = General / All chat)")
+MACRO_CONFIG_STR(AcVoiceTextLang, ac_voice_text_lang, 16, "es", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Voice-to-text language code (es, en, pt, auto)")
+MACRO_CONFIG_INT(AcVoiceTextConfirmTimeout, ac_voice_text_confirm_timeout, 8, 3, 20, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Seconds to confirm transcribed message before auto-cancel")
+MACRO_CONFIG_STR(AcVoiceTextUrl, ac_voice_text_url, 256, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Custom Cloudflare Worker URL for voice-to-text (empty = default AClient worker)")
+MACRO_CONFIG_STR(AcVoiceTextApiKey, ac_voice_text_api_key, 128, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Optional personal Groq API key (sends directly to Groq if set)")
+
 // Download Speed Limiter (Skins, GameSkins, Entities, DB/HTTP)
 MACRO_CONFIG_INT(AcDownloadSpeedLimitKbps, ac_download_speed_limit_kbps, 256, 0, 4096, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Max download speed in KB/s for skins, gameskins, entities and DB/HTTP queries (0 = unlimited)")
 
@@ -347,6 +355,10 @@ MACRO_CONFIG_COL(BcShowRealHitboxColor, bc_show_real_hitbox_color, 0xFFFFFFFFU, 
 // Snap Tap (BestClient)
 MACRO_CONFIG_INT(BcSnapTap, bc_snap_tap, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable Snap Tap for opposite left/right inputs")
 MACRO_CONFIG_INT(BcSnapTapDelay, bc_snap_tap_delay, 0, 0, 200, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Snap Tap direction switch delay in milliseconds (0 = off)")
+
+// Gores Mode (BestClient)
+MACRO_CONFIG_INT(BcGoresMode, bc_gores_mode, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Entity-like gores mode (fire hammer with +fire and return to gun)")
+MACRO_CONFIG_INT(BcGoresModeDisableIfWeapons, bc_gores_mode_disable_weapons, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Disable gores mode when holding shotgun, grenade or laser")
 
 // Tee Color Finish Styles (AClient)
 MACRO_CONFIG_INT(AcTeeFinishMode, ac_tee_finish_mode, 0, 0, 5, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Tee visual color finish (0=Off, 1=Pastel, 2=Glossy, 3=Metallic, 4=Neon, 5=Matte)")

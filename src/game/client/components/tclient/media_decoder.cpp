@@ -47,6 +47,22 @@ namespace
 		return pData != nullptr && DataSize >= 8 && mem_comp(pData, s_aPngSig, 8) == 0;
 	}
 
+	bool IsJpegSignature(const unsigned char *pData, size_t DataSize)
+	{
+		return pData != nullptr && DataSize >= 3 && pData[0] == 0xFF && pData[1] == 0xD8 && pData[2] == 0xFF;
+	}
+
+	bool IsGifSignature(const unsigned char *pData, size_t DataSize)
+	{
+		return pData != nullptr && DataSize >= 6 &&
+		       (mem_comp(pData, "GIF87a", 6) == 0 || mem_comp(pData, "GIF89a", 6) == 0);
+	}
+
+	bool IsBmpSignature(const unsigned char *pData, size_t DataSize)
+	{
+		return pData != nullptr && DataSize >= 2 && pData[0] == 'B' && pData[1] == 'M';
+	}
+
 #if defined(CONF_FAMILY_WINDOWS)
 #define IStorage Win32IStorage
 #include <windows.h>
@@ -911,6 +927,67 @@ namespace MediaDecoder
 		return Success;
 	}
 #endif
+
+	bool IsWebpSignature(const unsigned char *pData, size_t DataSize)
+	{
+		return pData != nullptr && DataSize >= 12 &&
+		       mem_comp(pData, "RIFF", 4) == 0 && mem_comp(pData + 8, "WEBP", 4) == 0;
+	}
+
+	bool IsAllowedStaticImageSignature(const unsigned char *pData, size_t DataSize)
+	{
+		return IsPngSignature(pData, DataSize) ||
+		       IsJpegSignature(pData, DataSize) ||
+		       IsGifSignature(pData, DataSize) ||
+		       IsWebpSignature(pData, DataSize) ||
+		       IsBmpSignature(pData, DataSize);
+	}
+
+	bool DecodeSafeRemoteImageCpu(IGraphics *pGraphics, const unsigned char *pData, size_t DataSize, const char *pContextName, SMediaDecodedFrames &DecodedFrames, int MaxDimension)
+	{
+		DecodedFrames.Free();
+
+		constexpr size_t MaxSafeRemoteImageBytes = 8ull * 1024ull * 1024ull;
+		if(pGraphics == nullptr || !pData || DataSize == 0 || DataSize > MaxSafeRemoteImageBytes)
+			return false;
+		if(!IsAllowedStaticImageSignature(pData, DataSize))
+			return false;
+
+		const int EffectiveMaxDim = MaxDimension > 0 ? MaxDimension : 3840;
+		if(IsPngSignature(pData, DataSize))
+		{
+			CImageInfo Image;
+			CByteBufferReader Reader(pData, DataSize);
+			int PngliteIncompatible = 0;
+			if(CImageLoader::LoadPng(Reader, pContextName, Image, PngliteIncompatible))
+			{
+				ClampImageSize(Image, EffectiveMaxDim);
+				DecodedFrames.m_Width = (int)Image.m_Width;
+				DecodedFrames.m_Height = (int)Image.m_Height;
+				DecodedFrames.m_Animated = false;
+				DecodedFrames.m_AnimationStart = time_get();
+				SMediaRawFrame Frame;
+				Frame.m_Image = std::move(Image);
+				DecodedFrames.m_vFrames.push_back(std::move(Frame));
+				return true;
+			}
+			return false;
+		}
+
+#if defined(CONF_FAMILY_WINDOWS)
+		if(DecodeImageWithWicCpu(pData, DataSize, DecodedFrames, EffectiveMaxDim))
+			return true;
+		if(!IsWebpSignature(pData, DataSize))
+			return false;
+#endif
+
+		SMediaDecodeLimits Limits;
+		Limits.m_MaxDimension = EffectiveMaxDim;
+		Limits.m_MaxFrames = 1;
+		Limits.m_MaxTotalBytes = MaxSafeRemoteImageBytes;
+		Limits.m_DecodeAllFrames = false;
+		return DecodeImageWithFfmpegCpu(pGraphics, pData, DataSize, pContextName, DecodedFrames, Limits);
+	}
 
 	bool DecodeStaticImageCpu(IGraphics *pGraphics, const unsigned char *pData, size_t DataSize, const char *pContextName, SMediaDecodedFrames &DecodedFrames, int MaxDimension)
 	{

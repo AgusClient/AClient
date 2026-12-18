@@ -15,6 +15,7 @@
 #include <game/localization.h>
 #include <generated/client_data.h>
 
+#include <algorithm>
 #include <chrono>
 
 using namespace std::chrono_literals;
@@ -594,6 +595,41 @@ static void AssetsUnloadEntitiesPreview(CMenus::SCustomEntities &Entity, IGraphi
 		pGraphics->UnloadTexture(&Tex);
 	}
 	Entity.m_RenderTexture.Invalidate();
+}
+
+void CMenus::RefreshCatalogAssetList(const char *pCategory)
+{
+	int Tab = -1;
+	if(str_comp(pCategory, "entities") == 0)
+		Tab = ASSETS_TAB_ENTITIES;
+	else if(str_comp(pCategory, "game") == 0)
+		Tab = ASSETS_TAB_GAME;
+	else if(str_comp(pCategory, "emoticons") == 0)
+		Tab = ASSETS_TAB_EMOTICONS;
+	else if(str_comp(pCategory, "particles") == 0)
+		Tab = ASSETS_TAB_PARTICLES;
+	else
+		return;
+
+	if(Tab == ASSETS_TAB_ENTITIES)
+	{
+		for(auto &Entity : m_vEntitiesList)
+			AssetsUnloadEntitiesPreview(Entity, Graphics());
+		m_vEntitiesList.clear();
+	}
+	else if(Tab == ASSETS_TAB_GAME)
+	{
+		ClearAssetList(m_vGameList, Graphics());
+	}
+	else if(Tab == ASSETS_TAB_EMOTICONS)
+	{
+		ClearAssetList(m_vEmoticonList, Graphics());
+	}
+	else if(Tab == ASSETS_TAB_PARTICLES)
+	{
+		ClearAssetList(m_vParticlesList, Graphics());
+	}
+	InvalidateAssetsTab(Tab);
 }
 
 template<typename TName>
@@ -1776,6 +1812,21 @@ void CMenus::RenderSettingsAssets(CUIRect MainView)
 		GameClient()->m_AClientConfigSync.RefreshGameSkinLikes(false);
 	}
 
+	const bool EditorPicking = m_AssetsEditorState.m_Open && m_AssetsEditorState.m_ExploreSide >= 0;
+	static bool s_CatalogOpen = false;
+#if defined(CONF_PLATFORM_EMSCRIPTEN)
+	constexpr bool ShowCatalog = false;
+#else
+	const bool ShowCatalog = !EditorPicking;
+#endif
+	const auto SetCatalogOpen = [&](bool Open) {
+		if(auto *pActiveInput = CLineInput::GetActiveInput())
+			pActiveInput->Deactivate();
+		Ui()->ClosePopupMenus();
+		Ui()->SetActiveItem(nullptr);
+		s_CatalogOpen = Open;
+	};
+
 	MainView.HSplitTop(20.0f, &TabBar, &MainView);
 	const float TabWidth = TabBar.w / (float)NUMBER_OF_ASSETS_TABS;
 	static CButtonContainer s_aPageTabs[NUMBER_OF_ASSETS_TABS] = {};
@@ -1802,10 +1853,18 @@ void CMenus::RenderSettingsAssets(CUIRect MainView)
 		CUIRect Button;
 		TabBar.VSplitLeft(TabWidth, &Button, &TabBar);
 		const int Corners = i == 0 ? IGraphics::CORNER_L : (i == NUMBER_OF_ASSETS_TABS - 1 ? IGraphics::CORNER_R : IGraphics::CORNER_NONE);
-		if(DoButton_MenuTab(&s_aPageTabs[Tab], apTabNames[i], s_CurCustomTab == Tab, &Button, Corners, nullptr, nullptr, nullptr, nullptr, 4.0f))
+		const bool CatalogOpen = ShowCatalog && s_CatalogOpen;
+		if(DoButton_MenuTab(&s_aPageTabs[Tab], apTabNames[i], !CatalogOpen && s_CurCustomTab == Tab, &Button, Corners, nullptr, nullptr, nullptr, nullptr, 4.0f))
 		{
+			if(CatalogOpen)
+				SetCatalogOpen(false);
 			s_CurCustomTab = Tab;
 		}
+	}
+	if(ShowCatalog && s_CatalogOpen)
+	{
+		m_AssetCatalog.Render(*this, MainView);
+		return;
 	}
 
 	auto LoadStartTime = time_get_nanoseconds();
@@ -2405,7 +2464,15 @@ void CMenus::RenderSettingsAssets(CUIRect MainView)
 
 	// Quick search
 	MainView.HSplitBottom(ms_ButtonHeight, &MainView, &QuickSearch);
-	QuickSearch.VSplitLeft(220.0f, &QuickSearch, &DirectoryButton);
+	constexpr float EditorW = 25.0f;
+	constexpr float ReloadW = 25.0f;
+	constexpr float Gap = 10.0f;
+	constexpr float CatalogW = 125.0f;
+	constexpr float CatalogGap = 5.0f;
+	const float DirectoryW = ShowCatalog ? std::clamp(QuickSearch.w * 0.25f, 90.0f, 175.0f) : 175.0f;
+	const float RightClusterW = EditorW + Gap + DirectoryW + Gap + ReloadW;
+	const float SearchW = ShowCatalog ? std::clamp(QuickSearch.w - RightClusterW - CatalogW - CatalogGap, 55.0f, 220.0f) : 220.0f;
+	QuickSearch.VSplitLeft(SearchW, &QuickSearch, &DirectoryButton);
 	QuickSearch.HSplitTop(5.0f, nullptr, &QuickSearch);
 	if(Ui()->DoEditBox_Search(&s_aFilterInputs[s_CurCustomTab], &QuickSearch, 14.0f, !Ui()->IsPopupOpen() && !GameClient()->m_GameConsole.IsActive()))
 	{
@@ -2413,18 +2480,26 @@ void CMenus::RenderSettingsAssets(CUIRect MainView)
 	}
 
 	DirectoryButton.HSplitTop(5.0f, nullptr, &DirectoryButton);
+	if(ShowCatalog)
+	{
+		CUIRect CatalogButton;
+		DirectoryButton.VSplitLeft(CatalogGap, nullptr, &DirectoryButton);
+		DirectoryButton.VSplitLeft(CatalogW, &CatalogButton, &DirectoryButton);
+		static CButtonContainer s_AssetsCatalogButton;
+		if(DoButton_Menu(&s_AssetsCatalogButton, TCLocalize("Assets Catalog"), 0, &CatalogButton))
+			SetCatalogOpen(true);
+	}
 	// AClient: assets editor button next to the directory button
 	CUIRect AssetsEditorButton;
-	DirectoryButton.VSplitRight(25.0f + 10.0f + 175.0f, nullptr, &DirectoryButton);
-	DirectoryButton.VSplitLeft(25.0f, &AssetsEditorButton, &DirectoryButton);
-	DirectoryButton.VSplitLeft(10.0f, nullptr, &DirectoryButton);
-	DirectoryButton.VSplitRight(25.0f, &DirectoryButton, &ReloadButton);
-	DirectoryButton.VSplitRight(10.0f, &DirectoryButton, nullptr);
+	DirectoryButton.VSplitRight(RightClusterW, nullptr, &DirectoryButton);
+	DirectoryButton.VSplitLeft(EditorW, &AssetsEditorButton, &DirectoryButton);
+	DirectoryButton.VSplitLeft(Gap, nullptr, &DirectoryButton);
+	DirectoryButton.VSplitRight(ReloadW, &DirectoryButton, &ReloadButton);
+	DirectoryButton.VSplitRight(Gap, &DirectoryButton, nullptr);
 	{
 		TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
 		TextRender()->SetRenderFlags(ETextRenderFlags::TEXT_RENDER_FLAG_ONLY_ADVANCE_WIDTH | ETextRenderFlags::TEXT_RENDER_FLAG_NO_X_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_Y_BEARING | ETextRenderFlags::TEXT_RENDER_FLAG_NO_PIXEL_ALIGNMENT | ETextRenderFlags::TEXT_RENDER_FLAG_NO_OVERSIZE);
 		static CButtonContainer s_AssetsEditorButton;
-		const bool EditorPicking = m_AssetsEditorState.m_Open && m_AssetsEditorState.m_ExploreSide >= 0;
 		if(DoButton_Menu(&s_AssetsEditorButton, EditorPicking ? FontIcon::CHEVRON_LEFT : FontIcon::PEN_TO_SQUARE, 0, &AssetsEditorButton, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, -0.2f))
 		{
 			if(EditorPicking)

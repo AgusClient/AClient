@@ -187,6 +187,7 @@ void CGameClient::OnConsoleInit()
 					      &m_SnapTap, // AClient (BestClient port)
 					      &m_InfoMessages,
 					      &m_Chat,
+					      &m_AClientVoiceText, // AClient
 					      &m_Broadcast,
 					      &m_ImportantAlert,
 					      &m_DebugHud,
@@ -3782,6 +3783,7 @@ void CGameClient::CClientData::Reset()
 	m_CustomEntitiesTexture = IGraphics::CTextureHandle();
 	m_TrackedTeleCheckpoint = 0;
 	m_TrackedTelePrevValid = false;
+	m_TrackedTelePrevTileIdx = -1;
 	m_TrackedTelePrevPos = vec2(0.0f, 0.0f);
 
 	m_Solo = false;
@@ -4719,19 +4721,33 @@ void CGameClient::UpdatePrediction()
 				}
 				else if(Collision()->TeleLayer())
 				{
-					if(m_aClients[i].m_TrackedTelePrevValid && distance(m_aClients[i].m_TrackedTelePrevPos, CurSnapPos) <= 320.0f)
+					const int CurTileIdx = Collision()->GetPureMapIndex(CurSnapPos);
+					if(m_aClients[i].m_TrackedTelePrevValid && CurTileIdx != m_aClients[i].m_TrackedTelePrevTileIdx)
 					{
-						const std::vector<int> vCpIndices = Collision()->GetMapIndices(m_aClients[i].m_TrackedTelePrevPos, CurSnapPos);
-						for(int Idx : vCpIndices)
+						const int PrevTileIdx = m_aClients[i].m_TrackedTelePrevTileIdx;
+						const int MapWidth = Collision()->GetWidth();
+						bool NeedLineTrace = true;
+						if(MapWidth > 0 && PrevTileIdx >= 0 && CurTileIdx >= 0)
 						{
-							const int Cp = Collision()->IsTeleCheckpoint(Idx);
-							if(Cp > 0)
-								m_aClients[i].m_TrackedTeleCheckpoint = Cp;
+							const int Dx = std::abs((CurTileIdx % MapWidth) - (PrevTileIdx % MapWidth));
+							const int Dy = std::abs((CurTileIdx / MapWidth) - (PrevTileIdx / MapWidth));
+							NeedLineTrace = (Dx > 1 || Dy > 1);
+						}
+						if(NeedLineTrace && distance_squared(m_aClients[i].m_TrackedTelePrevPos, CurSnapPos) <= 320.0f * 320.0f)
+						{
+							const std::vector<int> vCpIndices = Collision()->GetMapIndices(m_aClients[i].m_TrackedTelePrevPos, CurSnapPos);
+							for(int Idx : vCpIndices)
+							{
+								const int Cp = Collision()->IsTeleCheckpoint(Idx);
+								if(Cp > 0)
+									m_aClients[i].m_TrackedTeleCheckpoint = Cp;
+							}
 						}
 					}
-					const int CurCp = Collision()->IsTeleCheckpoint(Collision()->GetPureMapIndex(CurSnapPos));
+					const int CurCp = Collision()->IsTeleCheckpoint(CurTileIdx);
 					if(CurCp > 0)
 						m_aClients[i].m_TrackedTeleCheckpoint = CurCp;
+					m_aClients[i].m_TrackedTelePrevTileIdx = CurTileIdx;
 				}
 				m_aClients[i].m_TrackedTelePrevPos = CurSnapPos;
 				m_aClients[i].m_TrackedTelePrevValid = true;
@@ -4741,6 +4757,7 @@ void CGameClient::UpdatePrediction()
 		{
 			m_aClients[i].m_TrackedTeleCheckpoint = 0;
 			m_aClients[i].m_TrackedTelePrevValid = false;
+			m_aClients[i].m_TrackedTelePrevTileIdx = -1;
 		}
 	}
 

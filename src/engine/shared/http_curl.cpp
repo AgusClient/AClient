@@ -74,7 +74,7 @@ bool CHttpRequestCurl::ConfigureHandle(CURL *pHandle)
 		curl_easy_setopt(pHandle, CURLOPT_DEBUGFUNCTION, CurlDebug);
 	}
 	long Protocols = CURLPROTO_HTTPS;
-	if(g_Config.m_HttpAllowInsecure)
+	if(m_AllowHttp && g_Config.m_HttpAllowInsecure)
 	{
 		Protocols |= CURLPROTO_HTTP;
 	}
@@ -109,7 +109,7 @@ bool CHttpRequestCurl::ConfigureHandle(CURL *pHandle)
 #ifdef __GNUC__
 #pragma GCC diagnostic pop
 #endif
-	curl_easy_setopt(pHandle, CURLOPT_FOLLOWLOCATION, 1L);
+	curl_easy_setopt(pHandle, CURLOPT_FOLLOWLOCATION, m_FollowRedirects ? 1L : 0L);
 	curl_easy_setopt(pHandle, CURLOPT_MAXREDIRS, 4L);
 	if(m_FailOnErrorStatus)
 	{
@@ -173,7 +173,19 @@ bool CHttpRequestCurl::ConfigureHandle(CURL *pHandle)
 		}
 		else
 		{
-			Header("Content-Type:");
+			bool HasContentType = false;
+			for(const curl_slist *pNode = m_pRequestHeaders; pNode != nullptr; pNode = pNode->next)
+			{
+				if(pNode->data && str_startswith_nocase(pNode->data, "Content-Type:"))
+				{
+					HasContentType = true;
+					break;
+				}
+			}
+			if(!HasContentType)
+			{
+				Header("Content-Type:");
+			}
 		}
 		curl_easy_setopt(pHandle, CURLOPT_POSTFIELDS, m_pBody);
 		curl_easy_setopt(pHandle, CURLOPT_POSTFIELDSIZE, m_BodyLength);

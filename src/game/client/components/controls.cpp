@@ -17,6 +17,7 @@
 #include <game/client/components/menus.h>
 #include <game/client/components/scoreboard.h>
 #include <game/client/gameclient.h>
+#include <game/client/prediction/entities/character.h>
 #include <game/collision.h>
 
 #include <algorithm>
@@ -29,6 +30,7 @@ CControls::CControls()
 	std::fill(std::begin(m_aHasMousePosOnAction), std::end(m_aHasMousePosOnAction), false);
 	std::fill(std::begin(m_aTargetPos), std::end(m_aTargetPos), vec2(0.0f, 0.0f));
 	std::fill(std::begin(m_aMouseInputType), std::end(m_aMouseInputType), EMouseInputType::ABSOLUTE);
+	std::fill(std::begin(m_aGoresHeavyWeapon), std::end(m_aGoresHeavyWeapon), false);
 }
 
 void CControls::OnReset()
@@ -57,6 +59,7 @@ void CControls::ResetInput(int Dummy)
 	GameClient()->m_SnapTap.Reset(Dummy);
 	m_aMousePosOnAction[Dummy] = vec2(0.0f, 0.0f);
 	m_aHasMousePosOnAction[Dummy] = false;
+	m_aGoresHeavyWeapon[Dummy] = false;
 	if(Dummy == g_Config.m_ClDummy)
 	{
 		m_FastInputHookAction = false;
@@ -115,6 +118,59 @@ void CControls::ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData)
 		(*pVariable)++;
 	}
 	*pVariable &= INPUT_STATE_MASK;
+	if(pVariable == &pControls->m_aInputData[Dummy].m_Fire)
+		pControls->OnGoresFireInput(NewState != 0 ? 1 : 0);
+}
+
+void CControls::UpdateGoresMode()
+{
+	const int Dummy = g_Config.m_ClDummy;
+	if(!g_Config.m_BcGoresMode)
+	{
+		m_aGoresHeavyWeapon[Dummy] = false;
+		return;
+	}
+
+	int CurWeapon = -1;
+	if(GameClient()->m_FastPractice.Active())
+	{
+		const int PracticeCid = GameClient()->m_FastPractice.ControlledPracticeId();
+		const CCharacter *pPracticeChar = PracticeCid >= 0 ? GameClient()->m_FastPractice.PracticeWorld().GetCharacterById(PracticeCid) : nullptr;
+		if(pPracticeChar)
+			CurWeapon = pPracticeChar->GetActiveWeapon();
+	}
+	else if(GameClient()->m_Snap.m_pLocalCharacter)
+	{
+		CurWeapon = GameClient()->m_Snap.m_pLocalCharacter->m_Weapon;
+	}
+
+	if(CurWeapon < 0)
+	{
+		m_aGoresHeavyWeapon[Dummy] = false;
+		return;
+	}
+
+	m_aGoresHeavyWeapon[Dummy] = CurWeapon == WEAPON_GRENADE || CurWeapon == WEAPON_LASER || CurWeapon == WEAPON_SHOTGUN;
+	if(g_Config.m_BcGoresModeDisableIfWeapons && m_aGoresHeavyWeapon[Dummy])
+		return;
+
+	if(CurWeapon == WEAPON_HAMMER)
+		m_aInputData[Dummy].m_WantedWeapon = WEAPON_GUN + 1;
+}
+
+void CControls::OnGoresFireInput(int Pressed)
+{
+	if(!g_Config.m_BcGoresMode)
+		return;
+	const int Dummy = g_Config.m_ClDummy;
+	if(g_Config.m_BcGoresModeDisableIfWeapons && m_aGoresHeavyWeapon[Dummy])
+		return;
+
+	int *pPrevWeapon = &m_aInputData[Dummy].m_PrevWeapon;
+	if(((*pPrevWeapon) & 1) != Pressed)
+		(*pPrevWeapon)++;
+	*pPrevWeapon &= INPUT_STATE_MASK;
+	m_aInputData[Dummy].m_WantedWeapon = 0;
 }
 
 struct CInputSet
@@ -368,6 +424,8 @@ int CControls::SnapInput(int *pData)
 		const bool LeftPressed = m_aInputDirectionLeft[g_Config.m_ClDummy] != 0;
 		const bool RightPressed = m_aInputDirectionRight[g_Config.m_ClDummy] != 0;
 		m_aInputData[g_Config.m_ClDummy].m_Direction = GameClient()->m_SnapTap.ResolveMovementDirection(g_Config.m_ClDummy, LeftPressed, RightPressed, true);
+
+		UpdateGoresMode();
 
 		// dummy copy moves
 		if(g_Config.m_ClDummyCopyMoves)

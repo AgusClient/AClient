@@ -47,6 +47,10 @@ public:
 		if(MaxPos.y > m_Max.y)
 			m_Max.y = MaxPos.y;
 	}
+	bool IntersectsBox(vec2 Min, vec2 Max) const
+	{
+		return m_Min.x <= Max.x && m_Max.x >= Min.x && m_Min.y <= Max.y && m_Max.y >= Min.y;
+	}
 };
 
 class CPathContainer
@@ -208,35 +212,54 @@ public:
 		return MoveTo(CBgDrawItemDataPoint(Pos, CurrentWidth(), CurrentColor()));
 	}
 	// BestClient-style partial stroke eraser (splits stroke around eraser radius)
-	bool Erase(vec2 A, vec2 B, float Radius, std::vector<CBgDrawItemData> &vOutSegments) const
+	bool Erase(vec2 A, vec2 B, float Radius, vec2 EraseMin, vec2 EraseMax, std::vector<CBgDrawItemData> &vOutSegments) const
 	{
-		bool Erased = false;
-		CBgDrawItemData Segment;
-		for(const CBgDrawItemDataPoint &Point : m_Data)
-		{
+		if(!m_BoundingBox.IntersectsBox(EraseMin, EraseMax))
+			return false;
+
+		auto IsPointErased = [&](const CBgDrawItemDataPoint &Point) {
 			vec2 Closest;
-			float Dist;
+			const float LimitSq = (Radius + Point.w) * (Radius + Point.w);
 			if(closest_point_on_line(A, B, Point.Pos(), Closest))
-				Dist = distance(Closest, Point.Pos());
-			else
-				Dist = distance(A, Point.Pos());
-			if(Dist < Radius + Point.w)
+				return distance_squared(Closest, Point.Pos()) < LimitSq;
+			return distance_squared(A, Point.Pos()) < LimitSq;
+		};
+
+		const size_t Count = m_Data.size();
+		size_t FirstHit = Count;
+		for(size_t i = 0; i < Count; ++i)
+		{
+			if(IsPointErased(m_Data[i]))
 			{
-				Erased = true;
+				FirstHit = i;
+				break;
+			}
+		}
+		if(FirstHit == Count)
+			return false;
+
+		if(FirstHit > 0)
+			vOutSegments.emplace_back(m_Data.begin(), m_Data.begin() + FirstHit);
+
+		CBgDrawItemData Segment;
+		for(size_t i = FirstHit + 1; i < Count; ++i)
+		{
+			if(IsPointErased(m_Data[i]))
+			{
 				if(!Segment.empty())
 				{
-					vOutSegments.push_back(Segment);
+					vOutSegments.push_back(std::move(Segment));
 					Segment.clear();
 				}
 			}
 			else
 			{
-				Segment.push_back(Point);
+				Segment.push_back(m_Data[i]);
 			}
 		}
-		if(Erased && !Segment.empty())
-			vOutSegments.push_back(Segment);
-		return Erased;
+		if(!Segment.empty())
+			vOutSegments.push_back(std::move(Segment));
+		return true;
 	}
 	void SetData(const CBgDrawItemData &Data)
 	{
@@ -260,20 +283,23 @@ public:
 		m_Data.emplace_back(StartPos, CurrentWidth(), CurrentColor());
 	}
 	CBgDrawItem(CGameClient &This, CBgDrawItemDataPoint StartPoint) :
-		CBgDrawItem(This, StartPoint.Pos())
+		m_This(This), m_PathContainer(*This.Graphics())
 	{
-		m_Data.clear();
+		m_BoundingBox.ExtendBoundingBox(StartPoint.Pos(), StartPoint.w);
 		m_Data.push_back(StartPoint);
 	}
 	CBgDrawItem(CGameClient &This, const CBgDrawItemData &Data) :
 		CBgDrawItem(This, Data[0])
 	{
 		if(Data.size() > 1)
+		{
 			for(auto It = Data.begin() + 1; It != Data.end() - 1; ++It)
 			{
 				const CBgDrawItemDataPoint &Point = *It;
 				MoveTo(Point);
 			}
+			MoveTo(Data.back());
+		}
 		PenUp(Data.back());
 	}
 };
@@ -542,9 +568,15 @@ void CBgDraw::OnRender()
 		std::optional<vec2> &LastPos = m_aLastPos[Dummy];
 		if(Input == InputMode::ERASE)
 		{
+			if(LastPos.has_value() && distance_squared(*LastPos, Pos) < 0.0001f)
+				continue;
+
 			const float EraserRadius = (float)g_Config.m_TcBgDrawEraserSize * GameClient()->m_Camera.m_Zoom;
 			const vec2 EraseFrom = LastPos.value_or(Pos);
-			std::vector<CBgDrawItemData> vNewSegments;
+			const vec2 EraseMin(std::min(EraseFrom.x, Pos.x) - EraserRadius, std::min(EraseFrom.y, Pos.y) - EraserRadius);
+			const vec2 EraseMax(std::max(EraseFrom.x, Pos.x) + EraserRadius, std::max(EraseFrom.y, Pos.y) + EraserRadius);
+			static std::vector<CBgDrawItemData> s_vNewSegments;
+			s_vNewSegments.clear();
 			for(CBgDrawItem &Item : *m_pvItems)
 			{
 				if(Item.m_Killed)
@@ -553,10 +585,10 @@ void CBgDraw::OnRender()
 					   return ActiveDrawItem.value_or(nullptr) == &Item;
 				   }))
 					continue;
-				if(Item.Erase(EraseFrom, Pos, EraserRadius, vNewSegments))
+				if(Item.Erase(EraseFrom, Pos, EraserRadius, EraseMin, EraseMax, s_vNewSegments))
 					Item.m_Killed = true;
 			}
-			for(const CBgDrawItemData &Segment : vNewSegments)
+			for(const CBgDrawItemData &Segment : s_vNewSegments)
 			{
 				CBgDrawItem *pItem = AddItem(*GameClient(), Segment.front());
 				if(pItem)

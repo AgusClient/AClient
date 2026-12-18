@@ -29,6 +29,7 @@ public:
 		const char *pTitle, const char *pButtonText,
 		const char *pInitialPath, const char *pInitialFilename,
 		FFileDialogOpenCallback pfnOpenCallback, void *pOpenCallbackUser);
+	static CUIRect DrawDialogFrame(CUIRect View);
 	void Render();
 	bool IsValidSaveFilename() const;
 

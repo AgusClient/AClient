@@ -1003,6 +1003,7 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 						}
 						GameClient()->m_Tooltips.DoToolTip(&Player.m_PlayerButtonId, &BadgeHoverRect, aVerTooltip);
 						GameClient()->m_Tooltips.SetFadeTime(&Player.m_PlayerButtonId, 0.08f);
+						GameClient()->m_Tooltips.SetFontSize(&Player.m_PlayerButtonId, 10.5f);
 					}
 				}
 			}
@@ -1062,6 +1063,7 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 					{
 						GameClient()->m_Tooltips.DoToolTip(&m_aPlayers[pInfo->m_ClientId].m_PlayerButtonId, &SkinRect, ClientData.m_aSkinName);
 						GameClient()->m_Tooltips.SetFadeTime(&m_aPlayers[pInfo->m_ClientId].m_PlayerButtonId, 0.75f);
+						GameClient()->m_Tooltips.SetFontSize(&m_aPlayers[pInfo->m_ClientId].m_PlayerButtonId, 11.5f);
 					}
 				}
 			}

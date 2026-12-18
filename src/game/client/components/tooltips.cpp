@@ -5,6 +5,8 @@
 
 #include <game/client/ui.h>
 
+#include <algorithm>
+
 CTooltips::CTooltips()
 {
 	CTooltips::OnReset();
@@ -36,6 +38,16 @@ void CTooltips::SetFadeTime(const void *pId, float Time)
 	if(It != m_Tooltips.end())
 	{
 		It->second.m_FadeTime = Time;
+	}
+}
+
+void CTooltips::SetFontSize(const void *pId, float FontSize)
+{
+	uintptr_t Id = reinterpret_cast<uintptr_t>(pId);
+	const auto It = m_Tooltips.find(Id);
+	if(It != m_Tooltips.end())
+	{
+		It->second.m_FontSize = FontSize;
 	}
 }
 
@@ -109,9 +121,12 @@ void CTooltips::OnRender()
 		constexpr float SecondsFadeIn = 0.25f;
 		const float AlphaFactor = SecondsSinceActivation < SecondsBeforeFadeIn + SecondsFadeIn ? (SecondsSinceActivation - SecondsBeforeFadeIn) / SecondsFadeIn : 1.0f;
 
-		constexpr float FontSize = 14.0f;
-		constexpr float Margin = 5.0f;
-		constexpr float Padding = 5.0f;
+		const CScreenRect PrevScreen = Graphics()->GetScreen();
+		Ui()->MapScreen();
+
+		const float FontSize = Tooltip.m_FontSize > 0.0f ? Tooltip.m_FontSize : 14.0f;
+		constexpr float Margin = 4.0f;
+		const float Padding = std::max(3.0f, FontSize * 0.35f);
 
 		const STextBoundingBox BoundingBox = TextRender()->TextBoundingBox(FontSize, Tooltip.m_aText, -1, Tooltip.m_WidthHint);
 		CUIRect Rect;
@@ -171,6 +186,7 @@ void CTooltips::OnRender()
 		}
 
 		TextRender()->DeleteTextContainer(TextContainerIndex);
+		Graphics()->MapScreen(PrevScreen);
 
 		Tooltip.m_OnScreen = false;
 	}

@@ -148,13 +148,19 @@ public:
 	const std::vector<vec2> &TeleOthers(int Number) { return m_TeleOthers[Number]; }
 	const std::vector<vec2> *FindTeleOuts(int Number) const
 	{
-		auto It = m_TeleOuts.find(Number);
-		return (It != m_TeleOuts.end() && !It->second.empty()) ? &It->second : nullptr;
+		return (Number >= 0 && Number < 256) ? m_apTeleOutsCache[Number] : nullptr;
 	}
 	const std::vector<vec2> *FindTeleCheckOuts(int Number) const
 	{
 		auto It = m_TeleCheckOuts.find(Number);
 		return (It != m_TeleCheckOuts.end() && !It->second.empty()) ? &It->second : nullptr;
+	}
+	const std::vector<vec2> *FindTeleCheckOutForCp(int TeleCheckpoint) const
+	{
+		if(TeleCheckpoint <= 0)
+			return nullptr;
+		const int Clamped = TeleCheckpoint > 255 ? 255 : TeleCheckpoint;
+		return m_apTeleCheckOutFallback[Clamped - 1];
 	}
 
 private:
@@ -180,6 +186,8 @@ private:
 	std::map<int, std::vector<vec2>> m_TeleCheckOuts;
 	// TILE_TELEINEVIL, TILE_TELECHECK, TILE_TELECHECKIN, TILE_TELECHECKINEVIL, TILE_TELEINHOOK
 	std::map<int, std::vector<vec2>> m_TeleOthers;
+	const std::vector<vec2> *m_apTeleOutsCache[256] = {};
+	const std::vector<vec2> *m_apTeleCheckOutFallback[256] = {};
 	bool m_HasHookTeleIns;
 };
 

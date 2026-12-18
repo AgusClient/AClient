@@ -74,6 +74,10 @@ private:
 	vec2 m_CurrentEventMouseDelta = vec2(0.0f, 0.0f);
 	float m_FrameMouseSensFactor = 1.0f;
 	bool m_FrameHasRelativeBase = false;
+	bool m_aGoresHeavyWeapon[NUM_DUMMIES] = {false, false};
+
+	void UpdateGoresMode();
+	void OnGoresFireInput(int Pressed);
 
 	static void ConKeyInputState(IConsole::IResult *pResult, void *pUserData);
 	static void ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData);

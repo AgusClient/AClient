@@ -3390,6 +3390,7 @@ void CMenus::RenderSettingsTClientRaceStats(CUIRect MainView)
 		}
 	};
 
+	const bool SelectedOutOfRange = s_SelectedEntry < 0 || s_SelectedEntry >= (int)RaceStats.m_vSavedEntries.size();
 	const bool FilterDirty = s_CachedFilterRevision != RaceStats.m_HistoryRevision ||
 				 s_CachedEntryCount != RaceStats.m_vSavedEntries.size() ||
 				 str_comp(s_aLastMapFilter, s_MapFilterInput.GetString()) != 0 ||
@@ -3397,9 +3398,9 @@ void CMenus::RenderSettingsTClientRaceStats(CUIRect MainView)
 	if(FilterDirty)
 		RebuildRaceStatsFilter();
 
-	if(!s_vFilteredIndices.empty())
+	if((FilterDirty || SelectedOutOfRange) && !s_vFilteredIndices.empty())
 	{
-		if(std::find(s_vFilteredIndices.begin(), s_vFilteredIndices.end(), s_SelectedEntry) == s_vFilteredIndices.end())
+		if(!std::binary_search(s_vFilteredIndices.begin(), s_vFilteredIndices.end(), s_SelectedEntry))
 			s_SelectedEntry = s_vFilteredIndices[0];
 	}
 
@@ -7041,6 +7042,7 @@ enum EAcBlockId
 	// Settings
 	AC_BLK_INPUT = 0,
 	AC_BLK_SNAP_TAP,
+	AC_BLK_GORES_MODE,
 	AC_BLK_NETWORK,
 	AC_BLK_FAST_PRACTICE,
 	AC_BLK_OPTIMIZER,
@@ -7049,6 +7051,7 @@ enum EAcBlockId
 	AC_BLK_AUTO_TEAM_LOCK,
 	AC_BLK_BG_ALERTS,
 	AC_BLK_VOICE_CHAT,
+	AC_BLK_VOICE_TEXT,
 	AC_BLK_SOUND_PACKS,
 
 	// Visual & HUD
@@ -7079,6 +7082,7 @@ struct SAcBlockDef
 static const SAcBlockDef gs_aAcBlockDefs[AC_BLK_COUNT] = {
 	{AC_BLK_INPUT, "input", "Input", false, 0},
 	{AC_BLK_SNAP_TAP, "snap_tap", "Snap Tap", false, 0},
+	{AC_BLK_GORES_MODE, "gores_mode", "Modo Gores", false, 0},
 	{AC_BLK_NETWORK, "network", "Network & Metrics", false, 0},
 	{AC_BLK_FAST_PRACTICE, "fast_practice", "Fast Practice", false, 0},
 	{AC_BLK_OPTIMIZER, "optimizer", "FPS Booster & Optimizer", false, 0},
@@ -7087,6 +7091,7 @@ static const SAcBlockDef gs_aAcBlockDefs[AC_BLK_COUNT] = {
 	{AC_BLK_AUTO_TEAM_LOCK, "auto_team_lock", "Auto Team Lock", false, 1},
 	{AC_BLK_BG_ALERTS, "bg_alerts", "Background Alerts", false, 1},
 	{AC_BLK_VOICE_CHAT, "voice_chat", "Voice Chat", false, 1},
+	{AC_BLK_VOICE_TEXT, "voice_text", "Voz a Texto (Dictado)", false, 1},
 	{AC_BLK_SOUND_PACKS, "sound_packs", "Sound Packs", false, 1},
 
 	{AC_BLK_OVERLAY_HUD, "overlay_hud", "Overlay & HUD", true, 0},
@@ -8255,8 +8260,25 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
 		Column.HSplitTop(16.0f, &Label, &Column);
 		TextRender()->TextColor(1.0f, 0.72f, 0.35f, 0.95f);
-		Ui()->DoLabel(&Label, TCLocalize("Bloqueado en servidores DDNet / DDraceNet / 0xF"), 11.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Label, TCLocalize("Bloqueado en servidores DDNet / DDraceNet / 0xF / FoxNet"), 11.5f, TEXTALIGN_ML);
 		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
+
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
+
+		case AC_BLK_GORES_MODE:
+		{
+	Column.HSplitTop(HeadlineHeight, &Label, &Column);
+	Ui()->DoLabel(&Label, TCLocalize("Modo Gores"), HeadlineFontSize, TEXTALIGN_ML);
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+
+	DoCheckboxWithHelp(&g_Config.m_BcGoresMode, TCLocalize("Activar Modo Gores"), TCLocalize("Modo Gores estilo BestClient/Entity: al disparar (+fire) cambia al martillo en el mismo tick y vuelve automaticamente a la pistola (bc_gores_mode)."), &g_Config.m_BcGoresMode, &Column, LineSize);
+	if(g_Config.m_BcGoresMode)
+	{
+		DoCheckboxWithHelp(&g_Config.m_BcGoresModeDisableIfWeapons, TCLocalize("Desactivar si tenes escopeta, granada o laser"), TCLocalize("Pausa el Modo Gores automaticamente mientras tengas equipada escopeta, granada o laser (bc_gores_mode_disable_weapons)."), &g_Config.m_BcGoresModeDisableIfWeapons, &Column, LineSize);
 	}
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -9884,6 +9906,93 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 				++ServerCandidates;
 			}
 		}
+	}
+
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
+
+		case AC_BLK_VOICE_TEXT:
+		{
+	Column.HSplitTop(HeadlineHeight, &Label, &Column);
+	Ui()->DoLabel(&Label, TCLocalize("Voz a Texto (Dictado)"), HeadlineFontSize, TEXTALIGN_ML);
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+
+	DoCheckboxWithHelp(&g_Config.m_AcVoiceTextEnabled, TCLocalize("Activar Voz a Texto (Push-to-Talk)"), TCLocalize("Manten la tecla para hablar, sueltala para transcribir con Whisper y vuelve a tocar la misma tecla para confirmar y enviar."), &g_Config.m_AcVoiceTextEnabled, &Column, LineSize);
+
+	static CButtonContainer s_ReaderBtnVoiceText, s_ClearBtnVoiceText;
+	DoLine_KeyReader(Column, s_ReaderBtnVoiceText, s_ClearBtnVoiceText, TCLocalize("Tecla dictar / confirmar"), "+ac_voice_text");
+
+	static CButtonContainer s_ReaderBtnVoiceTextCancel, s_ClearBtnVoiceTextCancel;
+	DoLine_KeyReader(Column, s_ReaderBtnVoiceTextCancel, s_ClearBtnVoiceTextCancel, TCLocalize("Tecla cancelar (opcional)"), "ac_voice_text_cancel");
+
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	Column.HSplitTop(LineSize, &Button, &Column);
+	{
+		static CButtonContainer s_aVoiceTextChanBtns[2];
+		CUIRect LeftBtn, RightBtn;
+		Button.VSplitMid(&LeftBtn, &RightBtn, 2.0f);
+		if(DoButton_Menu(&s_aVoiceTextChanBtns[0], TCLocalize("Solo Equipo"), g_Config.m_AcVoiceTextChannel == 0, &LeftBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_L))
+			g_Config.m_AcVoiceTextChannel = 0;
+		if(DoButton_Menu(&s_aVoiceTextChanBtns[1], TCLocalize("Chat General"), g_Config.m_AcVoiceTextChannel == 1, &RightBtn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_R))
+			g_Config.m_AcVoiceTextChannel = 1;
+	}
+
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	Column.HSplitTop(LineSize, &Button, &Column);
+	{
+		CUIRect LangLabel, LangRow;
+		Button.VSplitLeft(92.0f, &LangLabel, &LangRow);
+		Ui()->DoLabel(&LangLabel, TCLocalize("Idioma"), FontSize, TEXTALIGN_ML);
+
+		static CButtonContainer s_aVoiceTextLangBtns[4];
+		static const char *s_apLangLabels[4] = {"ES", "EN", "PT", "Auto"};
+		static const char *s_apLangCodes[4] = {"es", "en", "pt", "auto"};
+		const float Gap = 2.0f;
+		const float BtnW = (LangRow.w - Gap * 3.0f) / 4.0f;
+		for(int c = 0; c < 4; ++c)
+		{
+			CUIRect LBtn;
+			if(c < 3)
+			{
+				LangRow.VSplitLeft(BtnW, &LBtn, &LangRow);
+				LangRow.VSplitLeft(Gap, nullptr, &LangRow);
+			}
+			else
+				LBtn = LangRow;
+			const int Corners = (c == 0) ? IGraphics::CORNER_L : ((c == 3) ? IGraphics::CORNER_R : IGraphics::CORNER_NONE);
+			const bool ActiveLang = str_comp_nocase(g_Config.m_AcVoiceTextLang, s_apLangCodes[c]) == 0;
+			if(DoButton_Menu(&s_aVoiceTextLangBtns[c], s_apLangLabels[c], ActiveLang, &LBtn, BUTTONFLAG_LEFT, nullptr, Corners))
+				str_copy(g_Config.m_AcVoiceTextLang, s_apLangCodes[c]);
+		}
+	}
+
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	Column.HSplitTop(LineSize, &Button, &Column);
+	Ui()->DoScrollbarOption(&g_Config.m_AcVoiceTextConfirmTimeout, &g_Config.m_AcVoiceTextConfirmTimeout, &Button, TCLocalize("Tiempo para confirmar"), 3, 20, &CUi::ms_LinearScrollbarScale, 0, "s");
+
+	static int s_ShowVoiceTextAdvanced = 0;
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	DoButton_CheckBoxAutoVMarginAndSet(&s_ShowVoiceTextAdvanced, TCLocalize("Mostrar opciones avanzadas (Worker / Groq Key)"), &s_ShowVoiceTextAdvanced, &Column, LineSize);
+	if(s_ShowVoiceTextAdvanced)
+	{
+		CUIRect UrlRow, UrlLabel, UrlBox;
+		Column.HSplitTop(LineSize + MarginExtraSmall, &UrlRow, &Column);
+		UrlRow.VSplitLeft(110.0f, &UrlLabel, &UrlBox);
+		Ui()->DoLabel(&UrlLabel, TCLocalize("Worker URL:"), FontSize, TEXTALIGN_ML);
+		static CLineInput s_VoiceTextUrlInput(g_Config.m_AcVoiceTextUrl, sizeof(g_Config.m_AcVoiceTextUrl));
+		s_VoiceTextUrlInput.SetEmptyText("Default AClient Worker");
+		Ui()->DoEditBox(&s_VoiceTextUrlInput, &UrlBox, EditBoxFontSize);
+
+		Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+		CUIRect KeyRow, KeyLabel, KeyBox;
+		Column.HSplitTop(LineSize + MarginExtraSmall, &KeyRow, &Column);
+		KeyRow.VSplitLeft(110.0f, &KeyLabel, &KeyBox);
+		Ui()->DoLabel(&KeyLabel, TCLocalize("Groq API Key:"), FontSize, TEXTALIGN_ML);
+		static CLineInput s_VoiceTextKeyInput(g_Config.m_AcVoiceTextApiKey, sizeof(g_Config.m_AcVoiceTextApiKey));
+		s_VoiceTextKeyInput.SetEmptyText("Opcional: gsk_...");
+		Ui()->DoEditBox(&s_VoiceTextKeyInput, &KeyBox, EditBoxFontSize);
 	}
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);

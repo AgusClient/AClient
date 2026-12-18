@@ -30,6 +30,7 @@
 #include <generated/client_data.h>
 
 #include <game/client/components/camera.h>
+#include <game/client/components/tclient/asset_catalog.h>
 #include <game/client/gameclient.h>
 #include <game/client/lineinput.h>
 #include <game/client/ui.h>
@@ -3057,28 +3058,65 @@ bool CEditor::ReplaceImageCallback(const char *pFilename, int StorageType, void 
 	return static_cast<CEditor *>(pUser)->ReplaceImage(pFilename, StorageType, true);
 }
 
-bool CEditor::AddImage(const char *pFilename, int StorageType, void *pUser)
+CAssetCatalog &CEditor::MapAssetCatalog()
 {
-	CEditor *pEditor = (CEditor *)pUser;
+	return CAssetCatalog::ForGame(*static_cast<CGameClient *>(Kernel()->RequestInterface<IGameClient>()));
+}
 
-	// check if we have that image already
-	char aBuf[IO_MAX_PATH_LENGTH];
-	fs_split_file_extension(fs_filename(pFilename), aBuf, sizeof(aBuf));
-	for(const auto &pImage : pEditor->Map()->m_vpImages)
+bool CEditor::CanAddImage(const char *pName)
+{
+	for(const auto &pImage : Map()->m_vpImages)
 	{
-		if(!str_comp(pImage->m_aName, aBuf))
+		if(!str_comp(pImage->m_aName, pName))
 		{
-			pEditor->ShowFileDialogError("Image named '%s' was already added.", pImage->m_aName);
+			ShowFileDialogError("Image named '%s' was already added.", pImage->m_aName);
 			return false;
 		}
 	}
 
-	if(pEditor->Map()->m_vpImages.size() >= MAX_MAPIMAGES)
+	if(Map()->m_vpImages.size() >= MAX_MAPIMAGES)
 	{
-		pEditor->m_PopupEventType = POPEVENT_IMAGE_MAX;
-		pEditor->m_PopupEventActivated = true;
+		m_PopupEventType = POPEVENT_IMAGE_MAX;
+		m_PopupEventActivated = true;
 		return false;
 	}
+	return true;
+}
+
+void CEditor::AddLoadedImage(CImageInfo &&Image, const char *pName, const char *pTextureName, bool External)
+{
+	std::shared_ptr<CEditorImage> pImg = std::make_shared<CEditorImage>(Map());
+	*pImg = std::move(Image);
+	pImg->m_External = External;
+
+	int TextureLoadFlag = Graphics()->TextureLoadFlags();
+	if(pImg->m_Width % 16 != 0 || pImg->m_Height % 16 != 0)
+		TextureLoadFlag = 0;
+	pImg->m_Texture = Graphics()->LoadTextureRaw(*pImg, TextureLoadFlag, pTextureName);
+	str_copy(pImg->m_aName, pName);
+	pImg->m_Automapper.Load(pImg->m_aName);
+	Map()->m_vpImages.push_back(pImg);
+	Map()->SortImages();
+	Map()->SelectImage(pImg);
+}
+
+bool CEditor::AddCatalogImage(const char *pName, CImageInfo &&Image)
+{
+	if(!CanAddImage(pName))
+		return false;
+	AddLoadedImage(std::move(Image), pName, pName, false);
+	Map()->OnModify();
+	return true;
+}
+
+bool CEditor::AddImage(const char *pFilename, int StorageType, void *pUser)
+{
+	CEditor *pEditor = (CEditor *)pUser;
+
+	char aBuf[IO_MAX_PATH_LENGTH];
+	fs_split_file_extension(fs_filename(pFilename), aBuf, sizeof(aBuf));
+	if(!pEditor->CanAddImage(aBuf))
+		return false;
 
 	CImageInfo ImgInfo;
 	if(!pEditor->Graphics()->LoadPng(ImgInfo, pFilename, StorageType))
@@ -3087,23 +3125,9 @@ bool CEditor::AddImage(const char *pFilename, int StorageType, void *pUser)
 		return false;
 	}
 
-	std::shared_ptr<CEditorImage> pImg = std::make_shared<CEditorImage>(pEditor->Map());
-	*pImg = std::move(ImgInfo);
-
-	pImg->m_External = IsVanillaImage(aBuf);
-
-	ConvertToRgba(*pImg);
-	DilateImage(*pImg);
-
-	int TextureLoadFlag = pEditor->Graphics()->TextureLoadFlags();
-	if(pImg->m_Width % 16 != 0 || pImg->m_Height % 16 != 0)
-		TextureLoadFlag = 0;
-	pImg->m_Texture = pEditor->Graphics()->LoadTextureRaw(*pImg, TextureLoadFlag, pFilename);
-	str_copy(pImg->m_aName, aBuf);
-	pImg->m_Automapper.Load(pImg->m_aName);
-	pEditor->Map()->m_vpImages.push_back(pImg);
-	pEditor->Map()->SortImages();
-	pEditor->Map()->SelectImage(pImg);
+	ConvertToRgba(ImgInfo);
+	DilateImage(ImgInfo);
+	pEditor->AddLoadedImage(std::move(ImgInfo), aBuf, pFilename, IsVanillaImage(aBuf));
 	pEditor->OnDialogClose();
 	return true;
 }
@@ -3331,6 +3355,18 @@ void CEditor::RenderImagesList(CUIRect ToolBox)
 		if(DoButton_Editor(&s_AddImageButton, m_QuickActionAddImage.Label(), 0, &AddImageButton, BUTTONFLAG_LEFT, m_QuickActionAddImage.Description()))
 			m_QuickActionAddImage.Call();
 	}
+#if !defined(CONF_PLATFORM_EMSCRIPTEN)
+	CUIRect CatalogButton;
+	ToolBox.HSplitTop(2.0f + RowHeight, &CatalogButton, &ToolBox);
+	if(ScrollRegion.AddRect(CatalogButton))
+	{
+		CatalogButton.HSplitTop(2.0f, nullptr, &CatalogButton);
+		static int s_MapAssetsCatalogButton = 0;
+		const char *pTitle = TCLocalize("Map Assets Catalog");
+		if(DoButton_Ex(&s_MapAssetsCatalogButton, pTitle, 0, &CatalogButton, BUTTONFLAG_LEFT, pTitle, IGraphics::CORNER_ALL, 10.0f))
+			MapAssetCatalog().OpenMapEditor(*this);
+	}
+#endif
 	ScrollRegion.End();
 }
 
@@ -3729,6 +3765,17 @@ void CEditor::Exit()
 
 void CEditor::Render()
 {
+#if !defined(CONF_PLATFORM_EMSCRIPTEN)
+	const bool MapCatalogWasOpen = m_Dialog == DIALOG_MAP_ASSET_CATALOG;
+	const vec2 Mouse = Ui()->MousePos();
+	const bool UiEnabled = Ui()->Enabled();
+	if(MapCatalogWasOpen)
+	{
+		Ui()->SetMousePos(vec2(-1.0f, -1.0f));
+		Ui()->SetEnabled(false);
+	}
+#endif
+
 	// basic start
 	Graphics()->Clear(0.0f, 0.0f, 0.0f);
 	CUIRect View = *Ui()->Screen();
@@ -4020,6 +4067,14 @@ void CEditor::Render()
 		}
 	}
 
+#if !defined(CONF_PLATFORM_EMSCRIPTEN)
+	if(MapCatalogWasOpen)
+	{
+		Ui()->SetMousePos(Mouse);
+		Ui()->SetEnabled(UiEnabled);
+	}
+	MapAssetCatalog().RenderMapEditor(*this);
+#endif
 	m_FileBrowser.Render();
 	m_Prompt.Render();
 	m_FontTyper.Render();
@@ -4027,7 +4082,7 @@ void CEditor::Render()
 	MapView()->UpdateZoom();
 
 	// Cancel color pipette with escape before closing popup menus with escape
-	if(m_ColorPipetteActive && Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
+	if(m_Dialog != DIALOG_MAP_ASSET_CATALOG && m_ColorPipetteActive && Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
 	{
 		m_ColorPipetteActive = false;
 	}
@@ -4035,7 +4090,8 @@ void CEditor::Render()
 	Ui()->RenderPopupMenus();
 	FreeDynamicPopupMenus();
 
-	UpdateColorPipette();
+	if(m_Dialog != DIALOG_MAP_ASSET_CATALOG)
+		UpdateColorPipette();
 
 	if(m_Dialog == DIALOG_NONE && !m_PopupEventActivated && Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
 	{
@@ -4043,11 +4099,16 @@ void CEditor::Render()
 		g_Config.m_ClEditor = 0;
 	}
 
+#if !defined(CONF_PLATFORM_EMSCRIPTEN)
+	MapAssetCatalog().FinishMapEditor(*this, g_Config.m_ClEditor && m_Mode == MODE_IMAGES && m_GuiActive && m_Dialog == DIALOG_MAP_ASSET_CATALOG && !m_PopupEventActivated);
+#endif
+
 	// The tooltip can be set in popup menus so we have to render the tooltip after the popup menus.
 	if(m_GuiActive)
 		RenderTooltip(TooltipRect);
 
-	Ui()->RenderBackButton();
+	if(m_Dialog != DIALOG_MAP_ASSET_CATALOG)
+		Ui()->RenderBackButton();
 	RenderMousePointer();
 }
 
@@ -4464,6 +4525,9 @@ void CEditor::RenderIngameEntities(const CLayerGroup &Group, const CLayerTiles &
 
 void CEditor::Reset()
 {
+#if !defined(CONF_PLATFORM_EMSCRIPTEN)
+	MapAssetCatalog().CloseMapEditor(*this);
+#endif
 	Ui()->ClosePopupMenus();
 	Ui()->SetActiveItem(nullptr);
 
@@ -4825,6 +4889,11 @@ void CEditor::OnUpdate()
 {
 	CUIElementBase::Init(Ui()); // update static pointer because game and editor use separate UI
 
+#if !defined(CONF_PLATFORM_EMSCRIPTEN)
+	auto &Game = *static_cast<CGameClient *>(Kernel()->RequestInterface<IGameClient>());
+	CAssetCatalog::ForGame(Game).Update(Game.m_Menus);
+#endif
+
 	m_pContainerPannedLast = m_pContainerPanned;
 
 	// handle mouse movement
@@ -4853,6 +4922,14 @@ void CEditor::OnUpdate()
 
 void CEditor::OnInput(const IInput::CEvent &Event)
 {
+	if(m_Dialog == DIALOG_MAP_ASSET_CATALOG)
+	{
+		if(Event.m_Flags & IInput::FLAG_RELEASE)
+			for(CEditorComponent &Component : m_vComponents)
+				Component.OnInput(Event);
+		Ui()->OnInput(Event);
+		return;
+	}
 	if(m_Dialog == DIALOG_NONE && CLineInput::GetActiveInput() == nullptr && Event.m_Key == KEY_F1)
 	{
 		if((Event.m_Flags & IInput::FLAG_PRESS) != 0 && (Event.m_Flags & IInput::FLAG_REPEAT) == 0)
@@ -4897,7 +4974,8 @@ void CEditor::OnRender()
 
 	Ui()->Update();
 
-	Ui()->DoBackButton();
+	if(m_Dialog != DIALOG_MAP_ASSET_CATALOG)
+		Ui()->DoBackButton();
 
 	Render();
 
@@ -4925,6 +5003,9 @@ void CEditor::OnRender()
 
 void CEditor::OnActivate()
 {
+#if !defined(CONF_PLATFORM_EMSCRIPTEN)
+	MapAssetCatalog().CloseMapEditor(*this);
+#endif
 	ResetMentions();
 	ResetIngameMoved();
 }
@@ -4936,6 +5017,9 @@ void CEditor::OnWindowResize()
 
 void CEditor::OnClose()
 {
+#if !defined(CONF_PLATFORM_EMSCRIPTEN)
+	MapAssetCatalog().CloseMapEditor(*this);
+#endif
 	m_ColorPipetteActive = false;
 
 	if(m_ToolbarPreviewSound >= 0 && Sound()->IsPlaying(m_ToolbarPreviewSound))

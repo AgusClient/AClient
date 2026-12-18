@@ -1,5 +1,62 @@
-// AClient Gameskins Presence Relay & HWID Authentication - Cloudflare Worker
+// AClient Gameskins Presence Relay, HWID Authentication & Voice-to-Text - Cloudflare Worker
 // Compatible con Cloudflare Workers KV (PRESENCE_KV)
+
+const VOICE_GROQ_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
+const VOICE_MAX_WAV_BYTES = 524288;
+const VOICE_MIN_WAV_BYTES = 1024;
+const VOICE_RATE_WINDOW_MS = 60000;
+const voiceIpBuckets = new Map();
+
+function checkVoiceRateLimit(ip, limitPerMin) {
+  const now = Date.now();
+  if (voiceIpBuckets.size > 2048) {
+    for (const [k, b] of voiceIpBuckets.entries()) {
+      if (now - b.start >= VOICE_RATE_WINDOW_MS) {
+        voiceIpBuckets.delete(k);
+      }
+    }
+  }
+  let bucket = voiceIpBuckets.get(ip);
+  if (!bucket || now - bucket.start >= VOICE_RATE_WINDOW_MS) {
+    bucket = { start: now, count: 0 };
+  }
+  bucket.count += 1;
+  voiceIpBuckets.set(ip, bucket);
+  return bucket.count <= limitPerMin;
+}
+
+function isValidVoiceWav(buf) {
+  if (!buf || buf.byteLength < 44) return false;
+  const view = new Uint8Array(buf, 0, 12);
+  return (
+    view[0] === 0x52 && view[1] === 0x49 && view[2] === 0x46 && view[3] === 0x46 &&
+    view[8] === 0x57 && view[9] === 0x41 && view[10] === 0x56 && view[11] === 0x45
+  );
+}
+
+function cleanVoiceTranscript(rawText) {
+  if (!rawText || typeof rawText !== 'string') return '';
+  let text = rawText.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  if (!text) return '';
+  const lower = text.toLowerCase().replace(/[.!,?¡¿]/g, '').trim();
+  const hallucinations = new Set([
+    'gracias por ver el video',
+    'gracias por ver este video',
+    'subtitulos realizados por la comunidad de amaraorg',
+    'subtítulos realizados por la comunidad de amaraorg',
+    'subtitulos por la comunidad de amaraorg',
+    'subtítulos por la comunidad de amaraorg',
+    'subtitulado por',
+    'thank you for watching',
+    'thanks for watching',
+    'you',
+  ]);
+  if (!lower || hallucinations.has(lower)) return '';
+  if (text.length > 255) {
+    text = text.slice(0, 255).trim();
+  }
+  return text;
+}
 
 export default {
   async fetch(request, env) {
@@ -12,7 +69,7 @@ export default {
         headers: {
           'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, User-Agent, X-Admin-Key',
+          'Access-Control-Allow-Headers': 'Content-Type, User-Agent, X-Admin-Key, X-AClient-Lang, X-AClient-Version',
         },
       });
     }
@@ -20,8 +77,64 @@ export default {
     const headers = {
       'Content-Type': 'application/json',
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Content-Type, User-Agent, X-Admin-Key',
+      'Access-Control-Allow-Headers': 'Content-Type, User-Agent, X-Admin-Key, X-AClient-Lang, X-AClient-Version',
     };
+
+    // ==========================================
+    // VOICE TO TEXT TRANSCRIPTION (GROQ WHISPER)
+    // ==========================================
+    if (url.pathname === '/api/transcribe') {
+      if (request.method !== 'POST') {
+        return new Response(JSON.stringify({ error: 'Method not allowed' }), { status: 405, headers });
+      }
+      if (!env.GROQ_API_KEY) {
+        return new Response(JSON.stringify({ error: 'GROQ_API_KEY no configurada en el Worker' }), { status: 500, headers });
+      }
+      const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+      const limitPerMin = Math.max(1, Number(env.RATE_LIMIT_PER_MIN || 15));
+      if (!checkVoiceRateLimit(clientIp, limitPerMin)) {
+        return new Response(JSON.stringify({ error: 'Demasiadas solicitudes, espera unos segundos' }), { status: 429, headers });
+      }
+      const audioBuf = await request.arrayBuffer();
+      if (audioBuf.byteLength < VOICE_MIN_WAV_BYTES || audioBuf.byteLength > VOICE_MAX_WAV_BYTES) {
+        return new Response(JSON.stringify({ error: 'Tamano de audio invalido' }), { status: 400, headers });
+      }
+      if (!isValidVoiceWav(audioBuf)) {
+        return new Response(JSON.stringify({ error: 'Formato WAV invalido' }), { status: 400, headers });
+      }
+
+      const rawLang = (request.headers.get('X-AClient-Lang') || '').trim().toLowerCase();
+      const langCode = (rawLang !== 'auto' && /^[a-z]{2}$/.test(rawLang)) ? rawLang : '';
+
+      const formData = new FormData();
+      formData.append('file', new Blob([audioBuf], { type: 'audio/wav' }), 'audio.wav');
+      formData.append('model', env.GROQ_MODEL || 'whisper-large-v3-turbo');
+      formData.append('response_format', 'json');
+      formData.append('temperature', '0');
+      formData.append('prompt', 'DDNet, Gores, hook, freeze, dummy, hammer, solo, team, skip, fail, save');
+      if (langCode) {
+        formData.append('language', langCode);
+      }
+
+      try {
+        const groqRes = await fetch(VOICE_GROQ_URL, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${env.GROQ_API_KEY}` },
+          body: formData,
+        });
+        const groqText = await groqRes.text();
+        let groqData = null;
+        try { groqData = JSON.parse(groqText); } catch (_) {}
+        if (!groqRes.ok) {
+          const errMsg = (groqData && groqData.error && (groqData.error.message || groqData.error)) || `Error Groq HTTP ${groqRes.status}`;
+          return new Response(JSON.stringify({ error: String(errMsg) }), { status: groqRes.status >= 400 ? groqRes.status : 502, headers });
+        }
+        const cleanText = cleanVoiceTranscript(groqData ? groqData.text : '');
+        return new Response(JSON.stringify({ text: cleanText }), { status: 200, headers });
+      } catch (err) {
+        return new Response(JSON.stringify({ error: err && err.message ? err.message : 'Error conectando con Groq' }), { status: 502, headers });
+      }
+    }
 
     // ==========================================
     // PANEL WEB DE ADMINISTRACION
