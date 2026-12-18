@@ -86,6 +86,9 @@ public:
 		bool m_NoWeakHookAndBounce;
 		bool m_PredictEvents;
 		bool m_OldLaser;
+		bool m_PredictTeleports = false;
+		bool m_HasTeleportSpawnPos = false;
+		vec2 m_TeleportSpawnPos = vec2(0.0f, 0.0f);
 	} m_WorldConfig;
 
 	bool m_IsValidCopy;

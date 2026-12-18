@@ -38,6 +38,7 @@ class CAClientGameSkins : public CComponent
 	TStringMap<std::string> m_mManualEntities;
 	TStringMap<IGraphics::CTextureHandle> m_mLoadedEntitiesTextures;
 	TStringSet m_sRemoteAClientPlayers;
+	TStringMap<std::string> m_mRemotePlayerVersions;
 	TStringSet m_sFailedSkins;
 	TStringSet m_sBlacklistedGameSkins;
 	TStringSet m_sBlacklistedEntities;
@@ -45,7 +46,10 @@ class CAClientGameSkins : public CComponent
 	uint64_t m_SkinUsersRevision;
 
 	std::shared_ptr<IHttpRequest> m_pPresenceRequest;
+	std::shared_ptr<IHttpRequest> m_pPresencePostRequest;
 	std::shared_ptr<IHttpRequest> m_pDownloadRequest;
+	bool m_PresencePostSupportsVersion = true;
+	bool m_PresenceSelectSupportsVersion = true;
 	std::string m_DownloadingSkinName;
 
 	std::shared_ptr<IHttpRequest> m_pDownloadEntitiesRequest;
@@ -137,6 +141,7 @@ public:
 	void SendPresenceLeave(const char *pServer, const char *pPlayer);
 	void RefreshPresence(bool ForceAnnounce = true);
 	bool IsPlayerAClient(int ClientId) const;
+	const char *GetPlayerAClientVersion(int ClientId) const;
 	const SClientGameSkin *GetOrLoadGameSkin(const char *pName);
 	IGraphics::CTextureHandle GetOrLoadEntitiesTexture(const char *pName);
 	void FreeAllGameSkins();

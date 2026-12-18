@@ -1202,8 +1202,20 @@ void CMenus::RenderSettingsTClientSettings(CUIRect MainView)
 	Column.HSplitTop(LineSize * 2.0f, &Button, &Column);
 	Ui()->DoScrollbarOption(&g_Config.m_TcBgDrawWidth, &g_Config.m_TcBgDrawWidth, &Button, TCLocalize("Width"), 1, 50, &CUi::ms_LinearScrollbarScale, CUi::SCROLLBAR_OPTION_MULTILINE);
 
+	Column.HSplitTop(LineSize * 2.0f, &Button, &Column);
+	Ui()->DoScrollbarOption(&g_Config.m_TcBgDrawEraserSize, &g_Config.m_TcBgDrawEraserSize, &Button, TCLocalize("Eraser size"), 1, 100, &CUi::ms_LinearScrollbarScale, CUi::SCROLLBAR_OPTION_MULTILINE);
+
 	static CButtonContainer s_ReaderButtonDraw, s_ClearButtonDraw;
 	DoLine_KeyReader(Column, s_ReaderButtonDraw, s_ClearButtonDraw, TCLocalize("Draw where mouse is"), "+bg_draw");
+
+	static CButtonContainer s_ReaderButtonErase, s_ClearButtonErase;
+	DoLine_KeyReader(Column, s_ReaderButtonErase, s_ClearButtonErase, TCLocalize("Erase where mouse is"), "+bg_draw_erase");
+
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	Column.HSplitTop(LineSize, &Button, &Column);
+	static CButtonContainer s_BtnBgDrawResetTc;
+	if(DoButton_Menu(&s_BtnBgDrawResetTc, TCLocalize("Limpiar dibujos"), 0, &Button))
+		Console()->ExecuteLine("bg_draw_reset", IConsole::CLIENT_ID_UNSPECIFIED);
 
 	s_SectionBoxes.back().h = Column.y - s_SectionBoxes.back().y;
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
@@ -3289,6 +3301,108 @@ void CMenus::RenderSettingsTClientRaceStats(CUIRect MainView)
 	if(s_SelectedEntry >= (int)RaceStats.m_vSavedEntries.size())
 		s_SelectedEntry = std::max(0, (int)RaceStats.m_vSavedEntries.size() - 1);
 
+	static CLineInputBuffered<64> s_MapFilterInput;
+	static CLineInputBuffered<128> s_PlayerFilterInput;
+	static bool s_FiltersInitialized = false;
+	if(!s_FiltersInitialized)
+	{
+		s_FiltersInitialized = true;
+		s_MapFilterInput.SetEmptyText(TCLocalize("Filtrar mapa..."));
+		s_PlayerFilterInput.SetEmptyText(TCLocalize("Filtrar equipo (ej: lucas, leo)..."));
+	}
+
+	static uint64_t s_CachedFilterRevision = UINT64_MAX;
+	static size_t s_CachedEntryCount = SIZE_MAX;
+	static char s_aLastMapFilter[64] = "";
+	static char s_aLastPlayerFilter[128] = "";
+	static std::vector<int> s_vFilteredIndices;
+
+	auto RebuildRaceStatsFilter = [&]() {
+		s_CachedFilterRevision = RaceStats.m_HistoryRevision;
+		s_CachedEntryCount = RaceStats.m_vSavedEntries.size();
+		str_copy(s_aLastMapFilter, s_MapFilterInput.GetString());
+		str_copy(s_aLastPlayerFilter, s_PlayerFilterInput.GetString());
+		s_vFilteredIndices.clear();
+
+		// Trim map filter
+		char aMapNeedle[64];
+		str_copy(aMapNeedle, s_aLastMapFilter);
+		str_clean_whitespaces(aMapNeedle);
+
+		// Split player filter by comma (AND semantics: all listed teammates must be present)
+		char aaPlayerNeedles[8][MAX_NAME_LENGTH];
+		int NumPlayerNeedles = 0;
+		const char *pCursor = s_aLastPlayerFilter;
+		while(*pCursor != '\0' && NumPlayerNeedles < 8)
+		{
+			const char *pComma = str_find(pCursor, ",");
+			char aToken[MAX_NAME_LENGTH];
+			if(pComma)
+			{
+				const int TokenLen = std::min((int)(pComma - pCursor), (int)sizeof(aToken) - 1);
+				str_copy(aToken, pCursor, TokenLen + 1);
+				pCursor = pComma + 1;
+			}
+			else
+			{
+				str_copy(aToken, pCursor);
+				pCursor += str_length(pCursor);
+			}
+			str_clean_whitespaces(aToken);
+			if(aToken[0] != '\0')
+			{
+				str_copy(aaPlayerNeedles[NumPlayerNeedles++], aToken);
+			}
+		}
+
+		const bool HasMapFilter = aMapNeedle[0] != '\0';
+		const bool HasPlayerFilter = NumPlayerNeedles > 0;
+		s_vFilteredIndices.reserve(RaceStats.m_vSavedEntries.size());
+		for(int i = 0; i < (int)RaceStats.m_vSavedEntries.size(); ++i)
+		{
+			const auto &Entry = RaceStats.m_vSavedEntries[i];
+			if(HasMapFilter && str_utf8_find_nocase(Entry.m_aMapName, aMapNeedle) == nullptr)
+				continue;
+			if(HasPlayerFilter)
+			{
+				bool AllPlayersMatched = true;
+				for(int t = 0; t < NumPlayerNeedles; ++t)
+				{
+					bool FoundPlayer = false;
+					for(const auto &Pl : Entry.m_vPlayers)
+					{
+						if(str_utf8_find_nocase(Pl.m_aName, aaPlayerNeedles[t]) != nullptr)
+						{
+							FoundPlayer = true;
+							break;
+						}
+					}
+					if(!FoundPlayer)
+					{
+						AllPlayersMatched = false;
+						break;
+					}
+				}
+				if(!AllPlayersMatched)
+					continue;
+			}
+			s_vFilteredIndices.push_back(i);
+		}
+	};
+
+	const bool FilterDirty = s_CachedFilterRevision != RaceStats.m_HistoryRevision ||
+				 s_CachedEntryCount != RaceStats.m_vSavedEntries.size() ||
+				 str_comp(s_aLastMapFilter, s_MapFilterInput.GetString()) != 0 ||
+				 str_comp(s_aLastPlayerFilter, s_PlayerFilterInput.GetString()) != 0;
+	if(FilterDirty)
+		RebuildRaceStatsFilter();
+
+	if(!s_vFilteredIndices.empty())
+	{
+		if(std::find(s_vFilteredIndices.begin(), s_vFilteredIndices.end(), s_SelectedEntry) == s_vFilteredIndices.end())
+			s_SelectedEntry = s_vFilteredIndices[0];
+	}
+
 	// ===== PANEL IZQUIERDO: CONTROLES E HISTORIAL =====
 	LeftView.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f), IGraphics::CORNER_ALL, 8.0f);
 	LeftView.Margin(Margin, &LeftView);
@@ -3327,26 +3441,71 @@ void CMenus::RenderSettingsTClientRaceStats(CUIRect MainView)
 	if(DoButton_Menu(&s_BtnSaveNowId, TCLocalize("Save Now"), 0, &BtnSaveNow))
 	{
 		if(RaceStats.SaveCurrentStats("Manual", false, true))
+		{
 			s_SelectedEntry = 0;
+			RebuildRaceStatsFilter();
+		}
 	}
 	if(DoButton_Menu(&s_BtnDeleteId, TCLocalize("Delete"), 0, &BtnDelete))
 	{
-		if(!RaceStats.m_vSavedEntries.empty())
+		if(!s_vFilteredIndices.empty() && s_SelectedEntry >= 0 && s_SelectedEntry < (int)RaceStats.m_vSavedEntries.size())
 		{
 			RaceStats.DeleteSavedEntry(s_SelectedEntry);
-			if(s_SelectedEntry >= (int)RaceStats.m_vSavedEntries.size())
-				s_SelectedEntry = std::max(0, (int)RaceStats.m_vSavedEntries.size() - 1);
+			RebuildRaceStatsFilter();
+			if(!s_vFilteredIndices.empty())
+				s_SelectedEntry = s_vFilteredIndices[0];
+			else
+				s_SelectedEntry = 0;
 		}
 	}
 	if(DoButton_Menu(&s_BtnClearAllId, TCLocalize("Clear All"), 0, &BtnClearAll))
 	{
 		RaceStats.ClearSavedHistory();
 		s_SelectedEntry = 0;
+		RebuildRaceStatsFilter();
 	}
 
 	LeftView.HSplitTop(MarginSmall, nullptr, &LeftView);
 
-	// Lista desplazable de partidas guardadas
+	// Filtros por mapa y por personas en equipo
+	CUIRect FilterRow, MapFilterRect, PlayerFilterRect;
+	LeftView.HSplitTop(LineSize * 1.1f, &FilterRow, &LeftView);
+	FilterRow.VSplitMid(&MapFilterRect, &PlayerFilterRect, MarginSmall);
+	const bool MapEdited = Ui()->DoClearableEditBox(&s_MapFilterInput, &MapFilterRect, 12.0f);
+	const bool PlayerEdited = Ui()->DoClearableEditBox(&s_PlayerFilterInput, &PlayerFilterRect, 12.0f);
+	if(MapEdited || PlayerEdited)
+	{
+		RebuildRaceStatsFilter();
+		if(!s_vFilteredIndices.empty() && std::find(s_vFilteredIndices.begin(), s_vFilteredIndices.end(), s_SelectedEntry) == s_vFilteredIndices.end())
+			s_SelectedEntry = s_vFilteredIndices[0];
+	}
+
+	const bool AnyFilterActive = (s_MapFilterInput.GetString()[0] != '\0') || (s_PlayerFilterInput.GetString()[0] != '\0');
+	if(AnyFilterActive)
+	{
+		LeftView.HSplitTop(3.0f, nullptr, &LeftView);
+		CUIRect FilterInfoRow, FilterCountRect, BtnClearFilters;
+		LeftView.HSplitTop(17.0f, &FilterInfoRow, &LeftView);
+		FilterInfoRow.VSplitRight(68.0f, &FilterCountRect, &BtnClearFilters);
+		char aFilterCount[64];
+		str_format(aFilterCount, sizeof(aFilterCount), TCLocalize("Mostrando %d / %d"), (int)s_vFilteredIndices.size(), (int)RaceStats.m_vSavedEntries.size());
+		TextRender()->TextColor(0.75f, 0.85f, 0.95f, 0.9f);
+		Ui()->DoLabel(&FilterCountRect, aFilterCount, 11.0f, TEXTALIGN_ML);
+		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+		static CButtonContainer s_BtnClearFiltersId;
+		if(DoButton_Menu(&s_BtnClearFiltersId, TCLocalize("Limpiar"), 0, &BtnClearFilters))
+		{
+			s_MapFilterInput.Clear();
+			s_PlayerFilterInput.Clear();
+			RebuildRaceStatsFilter();
+			if(!s_vFilteredIndices.empty())
+				s_SelectedEntry = s_vFilteredIndices[0];
+		}
+	}
+
+	LeftView.HSplitTop(MarginSmall, nullptr, &LeftView);
+
+	// Lista desplazable de partidas guardadas (filtradas)
 	static CScrollRegion s_HistoryScroll;
 	CScrollRegionParams ScrollParams;
 	ScrollParams.m_ScrollUnit = 40.0f;
@@ -3357,9 +3516,9 @@ void CMenus::RenderSettingsTClientRaceStats(CUIRect MainView)
 	if(s_vEntryButtons.size() < RaceStats.m_vSavedEntries.size())
 		s_vEntryButtons.resize(RaceStats.m_vSavedEntries.size());
 
-	for(int i = 0; i < (int)RaceStats.m_vSavedEntries.size(); i++)
+	for(const int EntryIdx : s_vFilteredIndices)
 	{
-		const auto &Entry = RaceStats.m_vSavedEntries[i];
+		const auto &Entry = RaceStats.m_vSavedEntries[EntryIdx];
 		CUIRect ItemRect;
 		LeftView.HSplitTop(38.0f, &ItemRect, &LeftView);
 		LeftView.HSplitTop(4.0f, nullptr, &LeftView);
@@ -3367,11 +3526,11 @@ void CMenus::RenderSettingsTClientRaceStats(CUIRect MainView)
 		if(!s_HistoryScroll.AddRect(ItemRect))
 			continue;
 
-		bool IsSelected = (i == s_SelectedEntry);
+		bool IsSelected = (EntryIdx == s_SelectedEntry);
 		ColorRGBA ItemBg = IsSelected ? ColorRGBA(0.25f, 0.55f, 0.90f, 0.45f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.08f);
-		if(DoButtonLineSize_Menu(&s_vEntryButtons[i], "", IsSelected ? 1 : 0, &ItemRect, LineSize, false, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ItemBg))
+		if(DoButtonLineSize_Menu(&s_vEntryButtons[EntryIdx], "", IsSelected ? 1 : 0, &ItemRect, LineSize, false, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ItemBg))
 		{
-			s_SelectedEntry = i;
+			s_SelectedEntry = EntryIdx;
 		}
 
 		CUIRect TopLine, BottomLine, MapRect, TimeRect, FlagRect;
@@ -3416,6 +3575,16 @@ void CMenus::RenderSettingsTClientRaceStats(CUIRect MainView)
 		RightView.HSplitTop(120.0f, nullptr, &EmptyMsg);
 		TextRender()->TextColor(0.8f, 0.8f, 0.8f, 0.85f);
 		Ui()->DoLabel(&EmptyMsg, TCLocalize("No saved Race Stats yet.\nStats are saved automatically on /kill or /team change,\nor manually using 'Save Now' or your bound key."), 14.0f, TEXTALIGN_TC);
+		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+		return;
+	}
+
+	if(s_vFilteredIndices.empty())
+	{
+		CUIRect EmptyFilterMsg;
+		RightView.HSplitTop(120.0f, nullptr, &EmptyFilterMsg);
+		TextRender()->TextColor(0.8f, 0.8f, 0.8f, 0.85f);
+		Ui()->DoLabel(&EmptyFilterMsg, TCLocalize("No hay partidas que coincidan con el filtro."), 14.0f, TEXTALIGN_TC);
 		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 		return;
 	}
@@ -6893,6 +7062,7 @@ enum EAcBlockId
 	AC_BLK_TEXT_GRADIENTS,
 	AC_BLK_MEDIA_BG,
 	AC_BLK_TEE_FINISH,
+	AC_BLK_BG_DRAW,
 
 	AC_BLK_COUNT
 };
@@ -6929,6 +7099,7 @@ static const SAcBlockDef gs_aAcBlockDefs[AC_BLK_COUNT] = {
 	{AC_BLK_TEXT_GRADIENTS, "text_gradients", "Gradientes de Texto", true, 1},
 	{AC_BLK_MEDIA_BG, "media_bg", "Fondos Multimedia", true, 1},
 	{AC_BLK_TEE_FINISH, "tee_finish", "Acabado de Tees", true, 1},
+	{AC_BLK_BG_DRAW, "bg_draw", "Dibujo en Mapa", true, 0},
 };
 
 static constexpr const char *AC_BLOCK_ORDER_FILE = "ac_orden.txt";
@@ -10359,6 +10530,52 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 			DoCheckboxWithHelp(&g_Config.m_AcTeeFinishAnim, TCLocalize("Brillo especular animado"), TCLocalize("Mueve suavemente el reflejo luminoso/metalico sobre el cuerpo del Tee."), &g_Config.m_AcTeeFinishAnim, &Column, LineSize);
 		}
 	}
+
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
+
+		case AC_BLK_BG_DRAW:
+		{
+	// ===== DIBUJO EN MAPA (BestClient Background Draw) =====
+	Column.HSplitTop(HeadlineHeight, &Label, &Column);
+	Ui()->DoLabel(&Label, TCLocalize("Dibujo en Mapa"), HeadlineFontSize, TEXTALIGN_ML);
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+
+	static CButtonContainer s_AcBgDrawColor;
+	DoLine_ColorPicker(&s_AcBgDrawColor, ColorPickerLineSize, ColorPickerLabelSize, ColorPickerLineSpacing, &Column, TCLocalize("Color"), &g_Config.m_TcBgDrawColor, ColorRGBA(1.0f, 1.0f, 1.0f), false);
+
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	Column.HSplitTop(LineSize * 1.65f, &Button, &Column);
+	if(g_Config.m_TcBgDrawFadeTime == 0)
+		Ui()->DoScrollbarOption(&g_Config.m_TcBgDrawFadeTime, &g_Config.m_TcBgDrawFadeTime, &Button, TCLocalize("Tiempo hasta desaparecer"), 0, 600, &CUi::ms_LinearScrollbarScale, CUi::SCROLLBAR_OPTION_MULTILINE, TCLocalize(" s (nunca)"));
+	else
+		Ui()->DoScrollbarOption(&g_Config.m_TcBgDrawFadeTime, &g_Config.m_TcBgDrawFadeTime, &Button, TCLocalize("Tiempo hasta desaparecer"), 0, 600, &CUi::ms_LinearScrollbarScale, CUi::SCROLLBAR_OPTION_MULTILINE, TCLocalize(" s"));
+
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	Column.HSplitTop(LineSize * 1.65f, &Button, &Column);
+	Ui()->DoScrollbarOption(&g_Config.m_TcBgDrawWidth, &g_Config.m_TcBgDrawWidth, &Button, TCLocalize("Grosor del trazo"), 1, 50, &CUi::ms_LinearScrollbarScale, CUi::SCROLLBAR_OPTION_MULTILINE);
+
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	Column.HSplitTop(LineSize * 1.65f, &Button, &Column);
+	Ui()->DoScrollbarOption(&g_Config.m_TcBgDrawEraserSize, &g_Config.m_TcBgDrawEraserSize, &Button, TCLocalize("Tamano del borrador"), 1, 100, &CUi::ms_LinearScrollbarScale, CUi::SCROLLBAR_OPTION_MULTILINE);
+
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	static CButtonContainer s_AcReaderDraw, s_AcClearDraw;
+	DoLine_KeyReader(Column, s_AcReaderDraw, s_AcClearDraw, TCLocalize("Pintar donde esta la mira"), "+bg_draw");
+
+	static CButtonContainer s_AcReaderErase, s_AcClearErase;
+	DoLine_KeyReader(Column, s_AcReaderErase, s_AcClearErase, TCLocalize("Borrar donde esta la mira"), "+bg_draw_erase");
+
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_TcBgDrawAutoSaveLoad, TCLocalize("Guardar y cargar dibujos por mapa"), &g_Config.m_TcBgDrawAutoSaveLoad, &Column, LineSize);
+
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	Column.HSplitTop(LineSize, &Button, &Column);
+	static CButtonContainer s_BtnAcBgDrawReset;
+	if(DoButton_Menu(&s_BtnAcBgDrawReset, TCLocalize("Limpiar dibujos"), 0, &Button))
+		Console()->ExecuteLine("bg_draw_reset", IConsole::CLIENT_ID_UNSPECIFIED);
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;

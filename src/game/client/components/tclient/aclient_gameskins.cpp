@@ -15,6 +15,7 @@
 #include <engine/shared/linereader.h>
 #include <engine/storage.h>
 #include <game/client/gameclient.h>
+#include <game/version.h>
 #include <generated/client_data.h>
 
 static void TrimPlayerName(const char *pSrc, char *pDst, int DstSize)
@@ -61,6 +62,8 @@ CAClientGameSkins::~CAClientGameSkins()
 {
 	if(m_pPresenceRequest)
 		m_pPresenceRequest->Abort();
+	if(m_pPresencePostRequest)
+		m_pPresencePostRequest->Abort();
 	if(m_pDownloadRequest)
 		m_pDownloadRequest->Abort();
 	if(m_pDownloadEntitiesRequest)
@@ -506,6 +509,11 @@ void CAClientGameSkins::OnReset()
 		m_pPresenceRequest->Abort();
 		m_pPresenceRequest = nullptr;
 	}
+	if(m_pPresencePostRequest)
+	{
+		m_pPresencePostRequest->Abort();
+		m_pPresencePostRequest = nullptr;
+	}
 	if(m_pDownloadRequest)
 	{
 		m_pDownloadRequest->Abort();
@@ -522,6 +530,7 @@ void CAClientGameSkins::OnReset()
 		m_sFailedEntities.clear();
 	m_mRemotePlayerGameSkins.clear();
 	m_sRemoteAClientPlayers.clear();
+	m_mRemotePlayerVersions.clear();
 	m_mActiveSkinUsers.clear();
 	m_SkinUsersRevision++;
 
@@ -532,6 +541,7 @@ void CAClientGameSkins::OnReset()
 		GameClient()->m_aClients[i].m_aCustomEntitiesName[0] = '\0';
 		GameClient()->m_aClients[i].m_CustomEntitiesTexture = IGraphics::CTextureHandle();
 		GameClient()->m_aClients[i].m_IsAClient = false;
+		GameClient()->m_aClients[i].m_aAClientVersion[0] = '\0';
 	}
 
 	FreeAllGameSkins();
@@ -1192,6 +1202,21 @@ bool CAClientGameSkins::IsPlayerAClient(int ClientId) const
 	return GameClient()->m_aClients[ClientId].m_IsAClient;
 }
 
+const char *CAClientGameSkins::GetPlayerAClientVersion(int ClientId) const
+{
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+		return nullptr;
+	if(!GameClient()->m_aClients[ClientId].m_Active)
+		return nullptr;
+	if(ClientId == GameClient()->m_aLocalIds[0])
+		return ACLIENT_VERSION;
+	if(Client()->DummyConnected() && ClientId == GameClient()->m_aLocalIds[1])
+		return ACLIENT_VERSION;
+	if(GameClient()->m_aClients[ClientId].m_aAClientVersion[0] != '\0')
+		return GameClient()->m_aClients[ClientId].m_aAClientVersion;
+	return nullptr;
+}
+
 void CAClientGameSkins::SendPresenceLeave(const char *pServer, const char *pPlayer)
 {
 	if(!pServer || !pServer[0] || !pPlayer || !pPlayer[0])
@@ -1310,14 +1335,27 @@ void CAClientGameSkins::RefreshPresence(bool ForceAnnounce)
 			char aEscEntities[128];
 			EscapeJson(aEscEntities, sizeof(aEscEntities), pEntitiesToAnnounce);
 
-			char aPayload[512];
-			str_format(aPayload, sizeof(aPayload),
-				"{\"p_server\":\"%s\",\"p_player\":\"%s\",\"p_asset_game\":\"%s\",\"p_asset_entities\":\"%s\"}",
-				aEscServer, aEscPlayer, aEscSkin, aEscEntities);
+			char aPayload[640];
+			if(m_PresencePostSupportsVersion)
+			{
+				char aEscVersion[64];
+				EscapeJson(aEscVersion, sizeof(aEscVersion), ACLIENT_VERSION);
+				str_format(aPayload, sizeof(aPayload),
+					"{\"p_server\":\"%s\",\"p_player\":\"%s\",\"p_asset_game\":\"%s\",\"p_asset_entities\":\"%s\",\"p_client_version\":\"%s\"}",
+					aEscServer, aEscPlayer, aEscSkin, aEscEntities, aEscVersion);
+			}
+			else
+			{
+				str_format(aPayload, sizeof(aPayload),
+					"{\"p_server\":\"%s\",\"p_player\":\"%s\",\"p_asset_game\":\"%s\",\"p_asset_entities\":\"%s\"}",
+					aEscServer, aEscPlayer, aEscSkin, aEscEntities);
+			}
 
 			std::shared_ptr<IHttpRequest> pPost = HttpPostJson(aPostUrl, aPayload);
 			AClientBackend::ConfigureSupabaseRequest(pPost, CTimeout{3000, 3000, 500, 3}, 16 * 1024);
 			Http()->Run(pPost);
+			if(m_PresencePostSupportsVersion && (!m_pPresencePostRequest || m_pPresencePostRequest->Done()))
+				m_pPresencePostRequest = pPost;
 		};
 
 		// 1. Announce player
@@ -1364,8 +1402,10 @@ void CAClientGameSkins::RefreshPresence(bool ForceAnnounce)
 	int64_t MinUpdatedAt = NowEpochMs - 3600000; // 1 hora
 
 	// Always query AClient presence so Tab badges & Music Share work even with remote gameskins/entities disabled.
-	// When remote assets are disabled, request only player + updated_at to minimize payload size.
-	const char *pSelectCols = WantRemoteAssets ? "player,asset_game,asset_entities,updated_at" : "player,updated_at";
+	// When remote assets are disabled, request only player + client_version + updated_at to minimize payload size.
+	const char *pSelectCols = m_PresenceSelectSupportsVersion ?
+					  (WantRemoteAssets ? "player,asset_game,asset_entities,client_version,updated_at" : "player,client_version,updated_at") :
+					  (WantRemoteAssets ? "player,asset_game,asset_entities,updated_at" : "player,updated_at");
 	char aGetUrl[512];
 	str_format(aGetUrl, sizeof(aGetUrl), "%s/rest/v1/presence?server=eq.%s&updated_at=gt.%" PRId64 "&select=%s&order=updated_at.desc&limit=64", pBaseUrl, aEscapedServer, MinUpdatedAt, pSelectCols);
 
@@ -1398,6 +1438,7 @@ void CAClientGameSkins::UpdateAllPlayerSkins()
 			// on the local player (remote-entities-on-hook is strictly for other players).
 			GameClient()->m_aClients[i].m_aCustomEntitiesName[0] = '\0';
 			GameClient()->m_aClients[i].m_CustomEntitiesTexture = IGraphics::CTextureHandle();
+			str_copy(GameClient()->m_aClients[i].m_aAClientVersion, ACLIENT_VERSION);
 			continue;
 		}
 
@@ -1412,6 +1453,26 @@ void CAClientGameSkins::UpdateAllPlayerSkins()
 				IsAClient = true;
 		}
 		GameClient()->m_aClients[i].m_IsAClient = IsAClient;
+
+		if(i == DummyClientId)
+		{
+			str_copy(GameClient()->m_aClients[i].m_aAClientVersion, ACLIENT_VERSION);
+		}
+		else
+		{
+			auto itVer = m_mRemotePlayerVersions.find(GameClient()->m_aClients[i].m_aName);
+			if(itVer == m_mRemotePlayerVersions.end())
+			{
+				char aTrimmedVer[MAX_NAME_LENGTH];
+				TrimPlayerName(GameClient()->m_aClients[i].m_aName, aTrimmedVer, sizeof(aTrimmedVer));
+				if(aTrimmedVer[0] != '\0')
+					itVer = m_mRemotePlayerVersions.find(aTrimmedVer);
+			}
+			if(itVer != m_mRemotePlayerVersions.end() && !itVer->second.empty())
+				str_copy(GameClient()->m_aClients[i].m_aAClientVersion, itVer->second.c_str());
+			else
+				GameClient()->m_aClients[i].m_aAClientVersion[0] = '\0';
+		}
 
 		auto it = m_mRemotePlayerGameSkins.find(GameClient()->m_aClients[i].m_aName);
 		if(it == m_mRemotePlayerGameSkins.end())
@@ -1621,9 +1682,33 @@ void CAClientGameSkins::OnRender()
 		}
 	}
 
+	if(m_pPresencePostRequest && m_pPresencePostRequest->Done())
+	{
+		if(m_pPresencePostRequest->State() == EHttpState::DONE && m_PresencePostSupportsVersion)
+		{
+			const int PostStatus = m_pPresencePostRequest->StatusCode();
+			if(PostStatus == 400 || PostStatus == 404)
+			{
+				m_PresencePostSupportsVersion = false;
+				m_pPresencePostRequest = nullptr;
+				m_LastPresencePostTime = 0;
+				RefreshPresence(true);
+			}
+		}
+		if(m_pPresencePostRequest && m_pPresencePostRequest->Done())
+			m_pPresencePostRequest = nullptr;
+	}
+
 	if(m_pPresenceRequest && m_pPresenceRequest->Done())
 	{
-		if(m_pPresenceRequest->State() == EHttpState::DONE && m_pPresenceRequest->StatusCode() == 200)
+		if(m_pPresenceRequest->State() == EHttpState::DONE && m_pPresenceRequest->StatusCode() == 400 && m_PresenceSelectSupportsVersion)
+		{
+			m_PresenceSelectSupportsVersion = false;
+			m_pPresenceRequest = nullptr;
+			m_LastPresenceRefreshTime = 0;
+			RefreshPresence(false);
+		}
+		else if(m_pPresenceRequest->State() == EHttpState::DONE && m_pPresenceRequest->StatusCode() == 200)
 		{
 			unsigned char *pRaw = nullptr;
 			size_t RawLen = 0;
@@ -1650,6 +1735,7 @@ void CAClientGameSkins::OnRender()
 				{
 					TStringMap<std::string> NewSkins;
 					TStringMap<std::string> NewEntities;
+					TStringMap<std::string> NewVersions;
 					TStringSet NewAClientPlayers;
 					int64_t NowEpochMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 					int64_t MinUpdatedAt = NowEpochMs - 3600000; // 1 hora
@@ -1669,6 +1755,9 @@ void CAClientGameSkins::OnRender()
 						const json_value *pPl = json_object_get(pItem, "player");
 						const json_value *pAs = json_object_get(pItem, "asset_game");
 						const json_value *pEnt = json_object_get(pItem, "asset_entities");
+						const json_value *pVer = json_object_get(pItem, "client_version");
+						if(!pVer || pVer->type != json_string)
+							pVer = json_object_get(pItem, "version");
 						if(pPl && pPl->type == json_string)
 						{
 							const char *pPlName = json_string_get(pPl);
@@ -1700,17 +1789,30 @@ void CAClientGameSkins::OnRender()
 											NewEntities[aTrimmedPl] = pEntName;
 									}
 								}
+								if(pVer && pVer->type == json_string)
+								{
+									char aCleanVer[32];
+									TrimPlayerName(json_string_get(pVer), aCleanVer, sizeof(aCleanVer));
+									if(aCleanVer[0] != '\0')
+									{
+										NewVersions[pPlName] = aCleanVer;
+										if(aTrimmedPl[0] != '\0')
+											NewVersions[aTrimmedPl] = aCleanVer;
+									}
+								}
 							}
 						}
 					}
 					bool Changed = (m_mRemotePlayerGameSkins != NewSkins ||
 							m_mRemotePlayerEntities != NewEntities ||
+							m_mRemotePlayerVersions != NewVersions ||
 							m_sRemoteAClientPlayers != NewAClientPlayers);
 					if(Changed)
 					{
 						m_sRemoteAClientPlayers = std::move(NewAClientPlayers);
 						m_mRemotePlayerGameSkins = std::move(NewSkins);
 						m_mRemotePlayerEntities = std::move(NewEntities);
+						m_mRemotePlayerVersions = std::move(NewVersions);
 						UpdateAllPlayerSkins();
 					}
 				}
@@ -1718,7 +1820,8 @@ void CAClientGameSkins::OnRender()
 			}
 			}
 		}
-		m_pPresenceRequest = nullptr;
+		if(m_pPresenceRequest && m_pPresenceRequest->Done())
+			m_pPresenceRequest = nullptr;
 	}
 
 	if(m_pDownloadRequest && m_pDownloadRequest->Done())
@@ -1841,6 +1944,19 @@ void CAClientGameSkins::OnRender()
 					if(aTrimmedPl[0] != '\0' && m_sRemoteAClientPlayers.find(aTrimmedPl) != m_sRemoteAClientPlayers.end())
 						GameClient()->m_aClients[i].m_IsAClient = true;
 				}
+			}
+			if(GameClient()->m_aClients[i].m_aAClientVersion[0] == '\0' && !m_mRemotePlayerVersions.empty())
+			{
+				auto itVer = m_mRemotePlayerVersions.find(pPlName);
+				if(itVer == m_mRemotePlayerVersions.end())
+				{
+					char aTrimmedPl[MAX_NAME_LENGTH];
+					TrimPlayerName(pPlName, aTrimmedPl, sizeof(aTrimmedPl));
+					if(aTrimmedPl[0] != '\0')
+						itVer = m_mRemotePlayerVersions.find(aTrimmedPl);
+				}
+				if(itVer != m_mRemotePlayerVersions.end() && !itVer->second.empty())
+					str_copy(GameClient()->m_aClients[i].m_aAClientVersion, itVer->second.c_str());
 			}
 
 			if(g_Config.m_AcShowRemoteGameSkins && GameClient()->m_aClients[i].m_pCustomGameSkin == nullptr)

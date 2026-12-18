@@ -722,6 +722,8 @@ void CFastPractice::ClearMapEntities()
 	m_vTilePickupSlots.clear();
 	m_vMapDoors.clear();
 	m_vExtraDoorTiles.clear();
+	m_HasMapSpawn = false;
+	m_MapSpawnPos = vec2(0.0f, 0.0f);
 }
 
 void CFastPractice::BuildMapEntities()
@@ -737,6 +739,22 @@ void CFastPractice::BuildMapEntities()
 	m_vTilePickupSlots.assign((size_t)Width * Height, STilePickupSlot{});
 	m_vMapDoors.clear();
 	m_vExtraDoorTiles.assign((size_t)Width * Height, CDoorTile{});
+	m_HasMapSpawn = false;
+	m_MapSpawnPos = vec2(0.0f, 0.0f);
+	int BestSpawnPriority = 3;
+
+	auto TryAddSpawn = [&](int EntityIndex, int x, int y) {
+		if(EntityIndex >= ENTITY_SPAWN && EntityIndex <= ENTITY_SPAWN_BLUE)
+		{
+			const int Priority = EntityIndex - ENTITY_SPAWN;
+			if(Priority < BestSpawnPriority)
+			{
+				BestSpawnPriority = Priority;
+				m_HasMapSpawn = true;
+				m_MapSpawnPos = vec2(x * 32.0f + 16.0f, y * 32.0f + 16.0f);
+			}
+		}
+	};
 
 	static const int s_aSideX[8] = {0, 1, 1, 1, 0, -1, -1, -1};
 	static const int s_aSideY[8] = {1, 1, 0, -1, -1, -1, 0, 1};
@@ -843,6 +861,7 @@ void CFastPractice::BuildMapEntities()
 			const int GameIndex = Collision()->Entity(x, y, LAYER_GAME);
 			if(GameIndex > 0)
 			{
+				TryAddSpawn(GameIndex, x, y);
 				AddPickup(GameIndex, x, y, 0, Collision()->GetTileFlags(TileIdx));
 				if(GameIndex == ENTITY_DOOR)
 					AddDoor(x, y, LAYER_GAME, 0);
@@ -852,6 +871,7 @@ void CFastPractice::BuildMapEntities()
 				const int FrontIndex = Collision()->Entity(x, y, LAYER_FRONT);
 				if(FrontIndex > 0)
 				{
+					TryAddSpawn(FrontIndex, x, y);
 					AddPickup(FrontIndex, x, y, 0, Collision()->GetFrontTileFlags(TileIdx));
 					if(FrontIndex == ENTITY_DOOR)
 						AddDoor(x, y, LAYER_FRONT, 0);
@@ -862,6 +882,7 @@ void CFastPractice::BuildMapEntities()
 				const int SwitchIndex = Collision()->Entity(x, y, LAYER_SWITCH);
 				if(SwitchIndex > 0)
 				{
+					TryAddSpawn(SwitchIndex, x, y);
 					const CSwitchTile &Switch = Collision()->SwitchLayer()[TileIdx];
 					AddPickup(SwitchIndex, x, y, Switch.m_Number, Switch.m_Flags);
 					if(SwitchIndex == ENTITY_DOOR)
@@ -1264,6 +1285,9 @@ void CFastPractice::SyncPracticeWorldConfig(CGameWorld &World)
 	World.m_WorldConfig.m_PredictTiles = true;
 	World.m_WorldConfig.m_PredictDDRace = true;
 	World.m_WorldConfig.m_PredictEvents = false;
+	World.m_WorldConfig.m_PredictTeleports = true;
+	World.m_WorldConfig.m_HasTeleportSpawnPos = m_HasMapSpawn;
+	World.m_WorldConfig.m_TeleportSpawnPos = m_MapSpawnPos;
 
 	const auto &vSrcSwitchers = GameClient()->m_GameWorld.m_Core.m_vSwitchers;
 	if(World.m_Core.m_vSwitchers.size() < vSrcSwitchers.size())
@@ -1310,6 +1334,17 @@ void CFastPractice::SpawnParticipantFromAnchor(CGameWorld &World, const SAnchorD
 	CCharacter *pChar = new CCharacter(&World, Anchor.m_ClientId, &CharObj, Anchor.m_HasDDNet ? &DDNetObj : nullptr);
 	World.InsertEntity(pChar);
 	pChar->Read(&CharObj, Anchor.m_HasDDNet ? &DDNetObj : nullptr, true);
+	if(pChar->m_TeleCheckpoint <= 0)
+	{
+		if(GameClient()->m_aClients[Anchor.m_ClientId].m_TrackedTeleCheckpoint > 0)
+			pChar->m_TeleCheckpoint = GameClient()->m_aClients[Anchor.m_ClientId].m_TrackedTeleCheckpoint;
+		else if(Collision())
+		{
+			const int StandingCp = Collision()->IsTeleCheckpoint(Collision()->GetPureMapIndex(pChar->Core()->m_Pos));
+			if(StandingCp > 0)
+				pChar->m_TeleCheckpoint = StandingCp;
+		}
+	}
 	pChar->m_GameTeam = GameClient()->IsTeamPlay() ? GameClient()->m_aClients[Anchor.m_ClientId].m_Team : Anchor.m_ClientId;
 }
 
@@ -1359,6 +1394,17 @@ bool CFastPractice::Rebuild()
 			continue;
 		if(CCharacter *pChar = m_PracticeWorld.GetCharacterById(ClientId))
 		{
+			if(pChar->m_TeleCheckpoint <= 0)
+			{
+				if(GameClient()->m_aClients[ClientId].m_TrackedTeleCheckpoint > 0)
+					pChar->m_TeleCheckpoint = GameClient()->m_aClients[ClientId].m_TrackedTeleCheckpoint;
+				else if(Collision())
+				{
+					const int StandingCp = Collision()->IsTeleCheckpoint(Collision()->GetPureMapIndex(pChar->Core()->m_Pos));
+					if(StandingCp > 0)
+						pChar->m_TeleCheckpoint = StandingCp;
+				}
+			}
 			const vec2 Pos = pChar->Core()->m_Pos;
 			m_aSpawnPos[ClientId] = Pos;
 			m_aSpawnPosValid[ClientId] = true;
@@ -1452,6 +1498,17 @@ bool CFastPractice::ApplyAnchorToCharacter(CGameWorld &World, const SAnchorData 
 	else
 	{
 		pChar->Read(&CharObj, nullptr, true);
+	}
+	if(pChar->m_TeleCheckpoint <= 0)
+	{
+		if(GameClient()->m_aClients[Anchor.m_ClientId].m_TrackedTeleCheckpoint > 0)
+			pChar->m_TeleCheckpoint = GameClient()->m_aClients[Anchor.m_ClientId].m_TrackedTeleCheckpoint;
+		else if(Collision())
+		{
+			const int StandingCp = Collision()->IsTeleCheckpoint(Collision()->GetPureMapIndex(pChar->Core()->m_Pos));
+			if(StandingCp > 0)
+				pChar->m_TeleCheckpoint = StandingCp;
+		}
 	}
 
 	CNetObj_PlayerInput NeutralInput = {};
@@ -2569,6 +2626,41 @@ void CFastPractice::TickPracticeWorld()
 		m_PracticeWorld.Tick();
 		m_PracticeWorld.m_WorldConfig.m_PredictEvents = PredictEvents;
 
+		for(const int ClientId : aParticipantIds)
+		{
+			if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+				continue;
+			CCharacter *pChar = m_PracticeWorld.GetCharacterById(ClientId);
+			if(!pChar || !pChar->m_TeleportedThisTick)
+				continue;
+
+			const vec2 ArrivalPos = pChar->m_PrevPos;
+			if(Tick == FinalTickRegular || (Tick > FinalTickRegular && Tick <= FinalTickMove))
+			{
+				CCharacterCore SnapPrevCore = pChar->GetCore();
+				SnapPrevCore.m_Pos = ArrivalPos;
+				SnapPrevCore.m_HookPos = ArrivalPos;
+				CachePrevPredictedCore(ClientId, SnapPrevCore);
+				FillRenderCharacter(pChar, m_aFastRenderPrev[ClientId]);
+				m_aFastRenderPrev[ClientId].m_X = round_to_int(ArrivalPos.x);
+				m_aFastRenderPrev[ClientId].m_Y = round_to_int(ArrivalPos.y);
+				m_aFastRenderPrev[ClientId].m_HookX = round_to_int(ArrivalPos.x);
+				m_aFastRenderPrev[ClientId].m_HookY = round_to_int(ArrivalPos.y);
+			}
+			if(Tick > 0)
+			{
+				const int PrevSlot = (Tick - 1) % 200;
+				auto &ClientData = GameClient()->m_aClients[ClientId];
+				if(ClientData.m_aPredTick[PrevSlot] == Tick - 1)
+				{
+					ClientData.m_aPredPos[PrevSlot] = ArrivalPos;
+					ClientData.m_aPredHookPos[PrevSlot] = ArrivalPos;
+					ClientData.m_aPredHookState[PrevSlot] = pChar->Core()->m_HookState;
+					ClientData.m_aPredHookedPlayer[PrevSlot] = pChar->Core()->HookedPlayer();
+				}
+			}
+		}
+
 		if(Tick == FinalTickRegular)
 		{
 			for(auto *pPrevProj = (CProjectile *)m_PracticePrevWorld.FindFirst(CGameWorld::ENTTYPE_PROJECTILE); pPrevProj; pPrevProj = (CProjectile *)pPrevProj->TypeNext())
@@ -2605,6 +2697,15 @@ void CFastPractice::TickPracticeWorld()
 			auto ResetIfDead = [&](int ClientId, CCharacter *pChar) {
 				if(!pChar || !IsDeathTile(pChar))
 					return;
+				if(!pChar->IsSuper() && !pChar->Core()->m_Invincible && Collision())
+				{
+					const int TeleIdx = Collision()->GetPureMapIndex(pChar->Core()->m_Pos);
+					if(Collision()->IsTeleport(TeleIdx) > 0 || Collision()->IsEvilTeleport(TeleIdx) > 0 ||
+						Collision()->IsCheckTeleport(TeleIdx) || Collision()->IsCheckEvilTeleport(TeleIdx))
+					{
+						return;
+					}
+				}
 				ResetCharacterToSaved(ClientId, pChar, Tick);
 			};
 			ResetIfDead(LocalClientId, pLocalChar);
@@ -3808,6 +3909,33 @@ bool CFastPractice::ExecutePracticeTeleportCommand(int LocalClientId, CCharacter
 		return true;
 	}
 
+	if(Cmd == "cp")
+	{
+		if(pChar->m_TeleCheckpoint > 0)
+			EchoPractice("current checkpoint: %d", pChar->m_TeleCheckpoint);
+		else
+			EchoPractice("current checkpoint: 0 (spawn)");
+		return true;
+	}
+
+	if(Cmd == "setcp")
+	{
+		if(vArgs.size() < 2)
+		{
+			EchoPractice("usage: /setcp <0-255>");
+			return true;
+		}
+		int CpIndex = 0;
+		if(!str_toint(vArgs[1].c_str(), &CpIndex) || CpIndex < 0 || CpIndex > 255)
+		{
+			EchoPractice("invalid checkpoint index (0-255)");
+			return true;
+		}
+		pChar->m_TeleCheckpoint = CpIndex;
+		EchoPractice("checkpoint set to %d", CpIndex);
+		return true;
+	}
+
 	if(Cmd != "totele" && Cmd != "totelecp")
 		return false;
 
@@ -3832,6 +3960,8 @@ bool CFastPractice::ExecutePracticeTeleportCommand(int LocalClientId, CCharacter
 	}
 
 	ApplyPracticeTeleport(LocalClientId, pChar, ClampToPracticePlayableBounds(vTeleOuts[0]));
+	if(Cmd == "totelecp")
+		pChar->m_TeleCheckpoint = TeleIndex;
 	return true;
 }
 

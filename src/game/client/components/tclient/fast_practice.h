@@ -266,6 +266,8 @@ private:
 	std::vector<STilePickupSlot> m_vTilePickupSlots;
 	std::vector<SMapDoor> m_vMapDoors;
 	std::vector<CDoorTile> m_vExtraDoorTiles;
+	bool m_HasMapSpawn = false;
+	vec2 m_MapSpawnPos = vec2(0.0f, 0.0f);
 
 	static constexpr int FREEZE_SKIN_DEBOUNCE_TICKS = 3;
 

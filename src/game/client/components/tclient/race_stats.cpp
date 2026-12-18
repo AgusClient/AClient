@@ -449,6 +449,7 @@ bool CRaceStats::SaveCurrentStats(const char *pReason, bool RequireActivity, boo
 	int MaxLogs = g_Config.m_AcRaceStatsMaxLogs;
 	if(MaxLogs > 0 && (int)m_vSavedEntries.size() > MaxLogs)
 		m_vSavedEntries.resize(MaxLogs);
+	++m_HistoryRevision;
 
 	if(NotifyChat)
 	{
@@ -472,6 +473,7 @@ void CRaceStats::DeleteSavedEntry(int Index)
 	if(Index < 0 || Index >= (int)m_vSavedEntries.size())
 		return;
 	m_vSavedEntries.erase(m_vSavedEntries.begin() + Index);
+	++m_HistoryRevision;
 	SaveHistoryToFile();
 	m_HistoryNeedsSave = false;
 }
@@ -479,6 +481,7 @@ void CRaceStats::DeleteSavedEntry(int Index)
 void CRaceStats::ClearSavedHistory()
 {
 	m_vSavedEntries.clear();
+	++m_HistoryRevision;
 	SaveHistoryToFile();
 	m_HistoryNeedsSave = false;
 }
@@ -652,6 +655,7 @@ void CRaceStats::LoadHistoryFromFile()
 			InEntry = false;
 		}
 	}
+	++m_HistoryRevision;
 }
 
 void CRaceStats::OnMessage(int MsgType, void *pRawMsg)

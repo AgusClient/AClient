@@ -83,6 +83,7 @@ public:
 	int m_TileFIndex;
 
 	bool m_LastRefillJumps;
+	bool m_TeleportedThisTick = false;
 
 	// Setters/Getters because i don't want to modify vanilla vars access modifiers
 	int GetLastWeapon() const { return m_LastWeapon; }

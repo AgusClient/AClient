@@ -656,8 +656,12 @@ public:
 		const SClientGameSkin *m_pCustomGameSkin = nullptr;
 		char m_aCustomGameSkinName[64] = {0};
 		bool m_IsAClient = false;
+		char m_aAClientVersion[32] = {0};
 		char m_aCustomEntitiesName[64] = {0};
 		IGraphics::CTextureHandle m_CustomEntitiesTexture;
+		int m_TrackedTeleCheckpoint = 0;
+		bool m_TrackedTelePrevValid = false;
+		vec2 m_TrackedTelePrevPos = vec2(0.0f, 0.0f);
 
 		int ClientId() const { return m_ClientId; }
 

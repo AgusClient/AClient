@@ -23,26 +23,6 @@
 
 constexpr float AUTO_SAVE_INTERVAL = 60.0f;
 
-static float cross(vec2 A, vec2 B)
-{
-	return A.x * B.y - A.y * B.x;
-}
-
-static bool line_intersects(vec2 A, vec2 B, vec2 C, vec2 D)
-{
-	const vec2 R = B - A;
-	const vec2 S = D - C;
-	const vec2 Ac = C - A;
-	const float Denom = cross(R, S);
-	const float Num1 = cross(Ac, S);
-	const float Num2 = cross(Ac, R);
-	if(Denom == 0.0f)
-		return false;
-	float T = Num1 / Denom;
-	float U = Num2 / Denom;
-	return (T >= 0.0f && T <= 1.0f) && (U >= 0.0f && U <= 1.0f);
-}
-
 class CBoundingBox
 {
 public:
@@ -219,6 +199,7 @@ public:
 			*(m_Data.end() - 1) = Point;
 		else
 			m_Data.emplace_back(Point);
+		m_BoundingBox.ExtendBoundingBox(Point.Pos(), Point.w);
 		m_PathContainer.Update(m_Data);
 		return true;
 	}
@@ -226,48 +207,45 @@ public:
 	{
 		return MoveTo(CBgDrawItemDataPoint(Pos, CurrentWidth(), CurrentColor()));
 	}
-	bool PointIntersect(const vec2 Pos, const float Radius) const
+	// BestClient-style partial stroke eraser (splits stroke around eraser radius)
+	bool Erase(vec2 A, vec2 B, float Radius, std::vector<CBgDrawItemData> &vOutSegments) const
 	{
-		if(m_Data.empty())
-			return true;
-		if(m_Data.size() == 1)
-			return distance(m_Data[0].Pos(), Pos) < m_Data[0].w + Radius;
-		vec2 C, D = m_Data[0].Pos();
-		for(auto It = std::next(m_Data.begin()); It != m_Data.end(); ++It)
+		bool Erased = false;
+		CBgDrawItemData Segment;
+		for(const CBgDrawItemDataPoint &Point : m_Data)
 		{
-			const CBgDrawItemDataPoint &Point = *It;
-			C = D;
-			D = Point.Pos();
 			vec2 Closest;
-			if(!closest_point_on_line(C, D, Pos, Closest))
-				continue;
-			if(distance(Closest, Pos) < Radius + Point.w)
-				return true;
+			float Dist;
+			if(closest_point_on_line(A, B, Point.Pos(), Closest))
+				Dist = distance(Closest, Point.Pos());
+			else
+				Dist = distance(A, Point.Pos());
+			if(Dist < Radius + Point.w)
+			{
+				Erased = true;
+				if(!Segment.empty())
+				{
+					vOutSegments.push_back(Segment);
+					Segment.clear();
+				}
+			}
+			else
+			{
+				Segment.push_back(Point);
+			}
 		}
-		return false;
+		if(Erased && !Segment.empty())
+			vOutSegments.push_back(Segment);
+		return Erased;
 	}
-	bool LineIntersect(const vec2 A, const vec2 B) const
+	void SetData(const CBgDrawItemData &Data)
 	{
-		if(m_Data.empty())
-			return true;
-		if(m_Data.size() == 1)
-		{
-			vec2 P = m_Data[0].Pos();
-			vec2 Closest;
-			if(!closest_point_on_line(A, B, P, Closest))
-				return false;
-			return distance(Closest, P) < m_Data[0].w;
-		}
-		vec2 C, D = m_Data[0].Pos();
-		for(auto It = std::next(m_Data.begin()); It != m_Data.end(); ++It)
-		{
-			const CBgDrawItemDataPoint &Point = *It;
-			C = D;
-			D = Point.Pos();
-			if(line_intersects(A, B, C, D))
-				return true;
-		}
-		return false;
+		m_Data = Data;
+		m_BoundingBox = CBoundingBox();
+		for(const CBgDrawItemDataPoint &Point : m_Data)
+			m_BoundingBox.ExtendBoundingBox(Point.Pos(), Point.w);
+		m_Drawing = false;
+		m_PathContainer.Update(m_Data);
 	}
 	void Render()
 	{
@@ -564,18 +542,27 @@ void CBgDraw::OnRender()
 		std::optional<vec2> &LastPos = m_aLastPos[Dummy];
 		if(Input == InputMode::ERASE)
 		{
-			if(LastPos.has_value())
+			const float EraserRadius = (float)g_Config.m_TcBgDrawEraserSize * GameClient()->m_Camera.m_Zoom;
+			const vec2 EraseFrom = LastPos.value_or(Pos);
+			std::vector<CBgDrawItemData> vNewSegments;
+			for(CBgDrawItem &Item : *m_pvItems)
 			{
-				for(CBgDrawItem &Item : *m_pvItems)
-					if(Item.LineIntersect(*LastPos, Pos))
-						Item.m_Killed = true;
+				if(Item.m_Killed)
+					continue;
+				if(std::any_of(std::begin(m_apActiveItems), std::end(m_apActiveItems), [&](const std::optional<CBgDrawItem *> &ActiveDrawItem) {
+					   return ActiveDrawItem.value_or(nullptr) == &Item;
+				   }))
+					continue;
+				if(Item.Erase(EraseFrom, Pos, EraserRadius, vNewSegments))
+					Item.m_Killed = true;
 			}
-			else
+			for(const CBgDrawItemData &Segment : vNewSegments)
 			{
-				for(CBgDrawItem &Item : *m_pvItems)
-					if(Item.PointIntersect(Pos, 2.0f))
-						Item.m_Killed = true;
+				CBgDrawItem *pItem = AddItem(*GameClient(), Segment.front());
+				if(pItem)
+					pItem->SetData(Segment);
 			}
+			LastPos = Pos;
 		}
 		else
 		{

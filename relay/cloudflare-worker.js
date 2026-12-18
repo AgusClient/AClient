@@ -298,7 +298,8 @@ export default {
         if (item.metadata && item.metadata.player && item.metadata.asset_game) {
           players.push({
             player: item.metadata.player,
-            asset_game: item.metadata.asset_game
+            asset_game: item.metadata.asset_game,
+            client_version: item.metadata.client_version || ''
           });
         } else {
           const raw = await env.PRESENCE_KV.get(item.name);
@@ -308,7 +309,8 @@ export default {
               if (data && data.player && data.asset_game) {
                 players.push({
                   player: data.player,
-                  asset_game: data.asset_game
+                  asset_game: data.asset_game,
+                  client_version: data.client_version || ''
                 });
               }
             } catch (e) {}
@@ -336,7 +338,7 @@ export default {
     if (request.method === 'POST') {
       try {
         const payload = await request.json();
-        const { server, player, asset_game } = payload;
+        const { server, player, asset_game, client_version } = payload;
 
         if (!server || !player || !asset_game) {
           return new Response(JSON.stringify({ error: 'Missing required fields' }), { status: 400, headers });
@@ -345,19 +347,21 @@ export default {
         const normalizedServer = server.trim();
         const safePlayer = player.trim();
         const safeSkin = asset_game.trim();
+        const safeVersion = typeof client_version === 'string' ? client_version.trim().slice(0, 31) : '';
         const safePlayerKey = encodeURIComponent(safePlayer);
 
         const individualKey = `presence:${normalizedServer}:${safePlayerKey}`;
         const record = {
           player: safePlayer,
           asset_game: safeSkin,
+          client_version: safeVersion,
           updated_at: Date.now()
         };
 
         // 1. Guardar la clave atomica individual por jugador en KV con TTL de 300 segundos
         await env.PRESENCE_KV.put(individualKey, JSON.stringify(record), {
           expirationTtl: 300,
-          metadata: { player: safePlayer, asset_game: safeSkin }
+          metadata: { player: safePlayer, asset_game: safeSkin, client_version: safeVersion }
         });
 
         // 2. Guardar registro por jugador individual (player_skin:<nombre>) con TTL de 600 segundos

@@ -3777,8 +3777,12 @@ void CGameClient::CClientData::Reset()
 	m_pCustomGameSkin = nullptr;
 	m_aCustomGameSkinName[0] = '\0';
 	m_IsAClient = false;
+	m_aAClientVersion[0] = '\0';
 	m_aCustomEntitiesName[0] = '\0';
 	m_CustomEntitiesTexture = IGraphics::CTextureHandle();
+	m_TrackedTeleCheckpoint = 0;
+	m_TrackedTelePrevValid = false;
+	m_TrackedTelePrevPos = vec2(0.0f, 0.0f);
 
 	m_Solo = false;
 	m_Jetpack = false;
@@ -4545,6 +4549,8 @@ void CGameClient::UpdatePrediction()
 	m_GameWorld.m_WorldConfig.m_NoWeakHookAndBounce = m_GameInfo.m_NoWeakHookAndBounce;
 	m_GameWorld.m_WorldConfig.m_PredictEvents = m_GameInfo.m_PredictEvents;
 	m_GameWorld.m_WorldConfig.m_OldLaser = m_GameInfo.m_OldLaser;
+	m_GameWorld.m_WorldConfig.m_PredictTeleports = false;
+	m_GameWorld.m_WorldConfig.m_HasTeleportSpawnPos = false;
 
 	if(!m_Snap.m_pLocalCharacter)
 	{
@@ -4694,6 +4700,8 @@ void CGameClient::UpdatePrediction()
 	m_GameWorld.NetObjBegin(m_Teams, m_Snap.m_LocalClientId);
 
 	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		const bool TrackCpSlot = (i == m_aLocalIds[0]) || (Client()->DummyConnected() && i == m_aLocalIds[1]);
 		if(m_Snap.m_aCharacters[i].m_Active)
 		{
 			bool IsLocal = (i == m_Snap.m_LocalClientId || (PredictDummy() && i == m_aLocalIds[!g_Config.m_ClDummy]));
@@ -4701,7 +4709,40 @@ void CGameClient::UpdatePrediction()
 			m_GameWorld.NetCharAdd(i, &m_Snap.m_aCharacters[i].m_Cur,
 				m_Snap.m_aCharacters[i].m_HasExtendedData ? &m_Snap.m_aCharacters[i].m_ExtendedData : nullptr,
 				GameTeam, IsLocal);
+
+			if(TrackCpSlot && !m_FastPractice.IsPracticeParticipant(i))
+			{
+				const vec2 CurSnapPos((float)m_Snap.m_aCharacters[i].m_Cur.m_X, (float)m_Snap.m_aCharacters[i].m_Cur.m_Y);
+				if(m_Snap.m_aCharacters[i].m_HasExtendedData && m_Snap.m_aCharacters[i].m_ExtendedData.m_TeleCheckpoint > 0)
+				{
+					m_aClients[i].m_TrackedTeleCheckpoint = m_Snap.m_aCharacters[i].m_ExtendedData.m_TeleCheckpoint;
+				}
+				else if(Collision()->TeleLayer())
+				{
+					if(m_aClients[i].m_TrackedTelePrevValid && distance(m_aClients[i].m_TrackedTelePrevPos, CurSnapPos) <= 320.0f)
+					{
+						const std::vector<int> vCpIndices = Collision()->GetMapIndices(m_aClients[i].m_TrackedTelePrevPos, CurSnapPos);
+						for(int Idx : vCpIndices)
+						{
+							const int Cp = Collision()->IsTeleCheckpoint(Idx);
+							if(Cp > 0)
+								m_aClients[i].m_TrackedTeleCheckpoint = Cp;
+						}
+					}
+					const int CurCp = Collision()->IsTeleCheckpoint(Collision()->GetPureMapIndex(CurSnapPos));
+					if(CurCp > 0)
+						m_aClients[i].m_TrackedTeleCheckpoint = CurCp;
+				}
+				m_aClients[i].m_TrackedTelePrevPos = CurSnapPos;
+				m_aClients[i].m_TrackedTelePrevValid = true;
+			}
 		}
+		else if(TrackCpSlot && !m_FastPractice.IsPracticeParticipant(i))
+		{
+			m_aClients[i].m_TrackedTeleCheckpoint = 0;
+			m_aClients[i].m_TrackedTelePrevValid = false;
+		}
+	}
 
 	for(const CSnapEntities &EntData : SnapEntities())
 		m_GameWorld.NetObjAdd(EntData.m_Item.m_Id, EntData.m_Item.m_Type, EntData.m_Item.m_pData, EntData.m_pDataEx);

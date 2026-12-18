@@ -146,6 +146,16 @@ public:
 	const std::vector<vec2> &TeleOuts(int Number) { return m_TeleOuts[Number]; }
 	const std::vector<vec2> &TeleCheckOuts(int Number) { return m_TeleCheckOuts[Number]; }
 	const std::vector<vec2> &TeleOthers(int Number) { return m_TeleOthers[Number]; }
+	const std::vector<vec2> *FindTeleOuts(int Number) const
+	{
+		auto It = m_TeleOuts.find(Number);
+		return (It != m_TeleOuts.end() && !It->second.empty()) ? &It->second : nullptr;
+	}
+	const std::vector<vec2> *FindTeleCheckOuts(int Number) const
+	{
+		auto It = m_TeleCheckOuts.find(Number);
+		return (It != m_TeleCheckOuts.end() && !It->second.empty()) ? &It->second : nullptr;
+	}
 
 private:
 	CLayers *m_pLayers;

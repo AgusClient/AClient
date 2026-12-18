@@ -617,6 +617,7 @@ void CCharacter::PreTick()
 
 void CCharacter::Tick()
 {
+	m_TeleportedThisTick = false;
 	if(m_pGameWorld->m_WorldConfig.m_NoWeakHookAndBounce)
 	{
 		m_Core.TickDeferred();
@@ -1067,6 +1068,63 @@ void CCharacter::HandleTiles(int Index)
 		if(NewJumps != m_Core.m_Jumps)
 			m_Core.m_Jumps = NewJumps;
 	}
+
+	if(GameWorld()->m_WorldConfig.m_PredictTeleports && !m_Core.m_Super && !m_Core.m_Invincible)
+	{
+		auto ApplyTileTeleport = [&](const vec2 &Dest, bool Evil) {
+			m_Core.m_Pos = Dest;
+			m_Pos = Dest;
+			if(Evil)
+				m_Core.m_Vel = vec2(0.0f, 0.0f);
+			ResetHook();
+			if(Evil)
+				GameWorld()->ReleaseHooked(GetCid());
+			m_TeleportedThisTick = true;
+		};
+
+		const int Tele = Collision()->IsTeleport(MapIndex);
+		if(Tele > 0)
+		{
+			if(const auto *pvOuts = Collision()->FindTeleOuts(Tele - 1))
+			{
+				const int TeleOut = GameWorld()->m_Core.RandomOr0((int)pvOuts->size());
+				ApplyTileTeleport((*pvOuts)[TeleOut], false);
+				return;
+			}
+		}
+
+		const int EvilTele = Collision()->IsEvilTeleport(MapIndex);
+		if(EvilTele > 0)
+		{
+			if(const auto *pvOuts = Collision()->FindTeleOuts(EvilTele - 1))
+			{
+				const int TeleOut = GameWorld()->m_Core.RandomOr0((int)pvOuts->size());
+				ApplyTileTeleport((*pvOuts)[TeleOut], true);
+				return;
+			}
+		}
+
+		const bool CheckEvilTele = Collision()->IsCheckEvilTeleport(MapIndex);
+		const bool CheckTele = !CheckEvilTele && Collision()->IsCheckTeleport(MapIndex);
+		if(CheckEvilTele || CheckTele)
+		{
+			const int MaxCheck = std::min(m_TeleCheckpoint, 255);
+			for(int k = MaxCheck - 1; k >= 0; k--)
+			{
+				if(const auto *pvOuts = Collision()->FindTeleCheckOuts(k))
+				{
+					const int TeleOut = GameWorld()->m_Core.RandomOr0((int)pvOuts->size());
+					ApplyTileTeleport((*pvOuts)[TeleOut], CheckEvilTele);
+					return;
+				}
+			}
+			if(GameWorld()->m_WorldConfig.m_HasTeleportSpawnPos)
+			{
+				ApplyTileTeleport(GameWorld()->m_WorldConfig.m_TeleportSpawnPos, CheckEvilTele);
+			}
+			return;
+		}
+	}
 }
 
 void CCharacter::HandleTuneLayer()
@@ -1190,7 +1248,11 @@ void CCharacter::DDRacePostCoreTick()
 	if(!vIndices.empty())
 	{
 		for(int Index : vIndices)
+		{
 			HandleTiles(Index);
+			if(m_TeleportedThisTick)
+				break;
+		}
 	}
 	else
 	{
@@ -1319,6 +1381,7 @@ CCharacter::CCharacter(CGameWorld *pGameWorld, int Id, CNetObj_Character *pChar,
 	m_ReloadTimer = 0;
 	m_NumObjectsHit = 0;
 	m_LastRefillJumps = false;
+	m_TeleportedThisTick = false;
 	m_CanMoveInFreeze = false;
 	m_TeleCheckpoint = 0;
 	m_StrongWeakId = 0;

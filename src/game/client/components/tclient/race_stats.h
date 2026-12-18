@@ -160,6 +160,7 @@ public:
 
 	CPlayerStats m_aPlayerStats[MAX_CLIENTS];
 	std::vector<CSavedRaceStatsEntry> m_vSavedEntries;
+	uint64_t m_HistoryRevision = 0;
 	int m_RoundDeaths;
 	int m_SessionDeaths;
 	int m_LastLocalTeam;

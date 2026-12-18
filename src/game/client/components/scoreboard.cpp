@@ -982,6 +982,29 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 				{
 					Ui()->DoLabel(&IconRect, "x", FontSize, TEXTALIGN_MC);
 				}
+
+				if(m_MouseUnlocked)
+				{
+					const CUIRect BadgeHoverRect = {IconRect.x - 2.0f, Row.y, IconRect.w + 4.0f, Row.h};
+					if(BadgeHoverRect.Inside(Ui()->MousePos()))
+					{
+						const char *pVer = GameClient()->m_AClientGameSkins.GetPlayerAClientVersion(pInfo->m_ClientId);
+						char aVerTooltip[64];
+						if(pVer && pVer[0] != '\0')
+						{
+							if(pVer[0] == 'v' || pVer[0] == 'V')
+								str_format(aVerTooltip, sizeof(aVerTooltip), "AClient %s", pVer);
+							else
+								str_format(aVerTooltip, sizeof(aVerTooltip), "AClient v%s", pVer);
+						}
+						else
+						{
+							str_copy(aVerTooltip, TCLocalize("AClient (version anterior)"));
+						}
+						GameClient()->m_Tooltips.DoToolTip(&Player.m_PlayerButtonId, &BadgeHoverRect, aVerTooltip);
+						GameClient()->m_Tooltips.SetFadeTime(&Player.m_PlayerButtonId, 0.08f);
+					}
+				}
 			}
 
 			// friend heart
@@ -1035,7 +1058,11 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 				if(m_MouseUnlocked)
 				{
 					const CUIRect SkinRect = {TeeOffset, Row.y, TeeLength, Row.h};
-					GameClient()->m_Tooltips.DoToolTip(&m_aPlayers[pInfo->m_ClientId].m_PlayerButtonId, &SkinRect, ClientData.m_aSkinName);
+					if(SkinRect.Inside(Ui()->MousePos()))
+					{
+						GameClient()->m_Tooltips.DoToolTip(&m_aPlayers[pInfo->m_ClientId].m_PlayerButtonId, &SkinRect, ClientData.m_aSkinName);
+						GameClient()->m_Tooltips.SetFadeTime(&m_aPlayers[pInfo->m_ClientId].m_PlayerButtonId, 0.75f);
+					}
 				}
 			}
 
@@ -1581,11 +1608,28 @@ CUi::EPopupMenuFunctionResult CScoreboard::CScoreboardPopupContext::Render(void 
 
 	if(pPopupContext->m_SubMenu == SUBMENU_MAIN)
 	{
-		char aHeader[128];
+		char aHeader[160];
 		if(pScoreboard->Client()->RconAuthed() && !pPopupContext->m_IsLocal)
 			str_format(aHeader, sizeof(aHeader), "%s (ID: %d)", Client.m_aName, pPopupContext->m_ClientId);
 		else
 			str_copy(aHeader, Client.m_aName);
+		if(pScoreboard->GameClient()->m_AClientGameSkins.IsPlayerAClient(pPopupContext->m_ClientId))
+		{
+			const char *pVer = pScoreboard->GameClient()->m_AClientGameSkins.GetPlayerAClientVersion(pPopupContext->m_ClientId);
+			char aVerTag[48];
+			if(pVer && pVer[0] != '\0')
+			{
+				if(pVer[0] == 'v' || pVer[0] == 'V')
+					str_format(aVerTag, sizeof(aVerTag), " [%s]", pVer);
+				else
+					str_format(aVerTag, sizeof(aVerTag), " [v%s]", pVer);
+			}
+			else
+			{
+				str_copy(aVerTag, " [AClient]");
+			}
+			str_append(aHeader, aVerTag);
+		}
 
 		View.HSplitTop(FontSize, &Label, &View);
 		pUi->DoLabel(&Label, aHeader, FontSize, TEXTALIGN_ML);

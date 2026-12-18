@@ -293,7 +293,8 @@ const server = http.createServer((req, res) => {
         if (now - data.last_seen <= TTL_MS) {
           result.push({
             player: player,
-            asset_game: data.asset_game
+            asset_game: data.asset_game,
+            client_version: data.client_version || ''
           });
         }
       }
@@ -317,7 +318,7 @@ const server = http.createServer((req, res) => {
     req.on('end', () => {
       try {
         const data = JSON.parse(body);
-        const { server: serverAddr, player, asset_game } = data;
+        const { server: serverAddr, player, asset_game, client_version } = data;
 
         if (!serverAddr || !player || !asset_game) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -331,6 +332,7 @@ const server = http.createServer((req, res) => {
 
         servers.get(serverAddr).set(player, {
           asset_game: asset_game,
+          client_version: typeof client_version === 'string' ? client_version.trim().slice(0, 31) : '',
           last_seen: Date.now()
         });
 
