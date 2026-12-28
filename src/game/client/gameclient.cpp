@@ -181,6 +181,8 @@ void CGameClient::OnConsoleInit()
 					      &m_AClientConfigSync, // AClient
 					      &m_AClientGameSkins,
 					      &m_AClientVoice, // AClient
+					      &m_AClientMutes, // AClient
+					      &m_AClientLocalLogins, // AClient
 					      &m_AClientMusicShare, // AClient
 					      &m_PlayerProfiles, // TClient
 					      &m_FastPractice, // TClient
@@ -2390,6 +2392,7 @@ void CGameClient::OnNewSnapshot(bool DummySwapped)
 		{
 			m_aClients[i].Reset();
 			m_aStats[i].Reset();
+			m_AClientMutes.ClearSlotCache(i);
 		}
 	}
 
@@ -2405,6 +2408,12 @@ void CGameClient::OnNewSnapshot(bool DummySwapped)
 
 		// update foe state
 		m_aClients[i].m_Foe = !(i == m_Snap.m_LocalClientId || !m_Snap.m_apPlayerInfos[i] || !Foes()->IsFriend(m_aClients[i].m_aName, m_aClients[i].m_aClan, true));
+
+		// sync persistent local chat mute state (O(1) steady-state)
+		if(i != m_Snap.m_LocalClientId && m_Snap.m_apPlayerInfos[i])
+		{
+			m_AClientMutes.SyncSlot(i, m_aClients[i].m_aName, m_aClients[i].m_ChatIgnore);
+		}
 	}
 
 	// check if we received all finish times

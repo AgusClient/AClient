@@ -7053,6 +7053,7 @@ enum EAcBlockId
 	AC_BLK_VOICE_CHAT,
 	AC_BLK_VOICE_TEXT,
 	AC_BLK_SOUND_PACKS,
+	AC_BLK_LOCAL_LOGINS,
 
 	// Visual & HUD
 	AC_BLK_OVERLAY_HUD,
@@ -7093,6 +7094,7 @@ static const SAcBlockDef gs_aAcBlockDefs[AC_BLK_COUNT] = {
 	{AC_BLK_VOICE_CHAT, "voice_chat", "Voice Chat", false, 1},
 	{AC_BLK_VOICE_TEXT, "voice_text", "Voz a Texto (Dictado)", false, 1},
 	{AC_BLK_SOUND_PACKS, "sound_packs", "Sound Packs", false, 1},
+	{AC_BLK_LOCAL_LOGINS, "local_logins", "Logins locales (/login)", false, 1},
 
 	{AC_BLK_OVERLAY_HUD, "overlay_hud", "Overlay & HUD", true, 0},
 	{AC_BLK_MUSIC_PLAYER, "music_player", "Music Player", true, 0},
@@ -9370,6 +9372,62 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		GameClient()->Echo(TCLocalize("[AClient] This is a test Echo message."));
 	}
 
+	// Persistent muted players list (local file ac_muted_players.txt, never synced to cloud)
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+	{
+		const auto &vMuted = GameClient()->m_AClientMutes.GetDisplayNames();
+		CUIRect MutedHeader, ClearAllBtn;
+		Column.HSplitTop(LineSize, &MutedHeader, &Column);
+		char aMutedTitle[96];
+		str_format(aMutedTitle, sizeof(aMutedTitle), "Jugadores muteados guardados (%d)", static_cast<int>(vMuted.size()));
+		if(!vMuted.empty())
+		{
+			MutedHeader.VSplitRight(96.0f, &MutedHeader, &ClearAllBtn);
+			static CButtonContainer s_BtnClearMutes;
+			if(DoButton_Menu(&s_BtnClearMutes, "Limpiar todos", 0, &ClearAllBtn))
+				GameClient()->m_AClientMutes.ClearAll();
+		}
+		TextRender()->TextColor(0.85f, 0.90f, 1.0f, 0.95f);
+		Ui()->DoLabel(&MutedHeader, aMutedTitle, 12.0f, TEXTALIGN_ML);
+		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+
+		if(vMuted.empty())
+		{
+			Column.HSplitTop(15.0f, &Label, &Column);
+			TextRender()->TextColor(0.65f, 0.70f, 0.75f, 0.85f);
+			Ui()->DoLabel(&Label, "Vacio. Al mutear desde Tab o Jugadores se guarda por nombre.", 10.5f, TEXTALIGN_ML);
+			TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+		}
+		else
+		{
+			static constexpr size_t MAX_INLINE_MUTES = 32;
+			static CButtonContainer s_aUnmuteBtns[MAX_INLINE_MUTES];
+			const size_t ShowCount = std::min(vMuted.size(), MAX_INLINE_MUTES);
+			for(size_t mi = 0; mi < ShowCount; ++mi)
+			{
+				CUIRect Row, NameRect, RemoveRect;
+				Column.HSplitTop(18.0f, &Row, &Column);
+				Row.VSplitRight(64.0f, &NameRect, &RemoveRect);
+				Ui()->DoLabel(&NameRect, vMuted[mi].c_str(), 11.5f, TEXTALIGN_ML);
+				if(DoButton_Menu(&s_aUnmuteBtns[mi], "Quitar", 0, &RemoveRect))
+				{
+					GameClient()->m_AClientMutes.RemoveAt(mi);
+					break;
+				}
+				Column.HSplitTop(2.0f, nullptr, &Column);
+			}
+			if(vMuted.size() > MAX_INLINE_MUTES)
+			{
+				Column.HSplitTop(14.0f, &Label, &Column);
+				char aMore[64];
+				str_format(aMore, sizeof(aMore), "... y %d mas (usa ac_mutes_list en F1)", static_cast<int>(vMuted.size() - MAX_INLINE_MUTES));
+				TextRender()->TextColor(0.65f, 0.70f, 0.75f, 0.85f);
+				Ui()->DoLabel(&Label, aMore, 10.5f, TEXTALIGN_ML);
+				TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+			}
+		}
+	}
+
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
 		}
@@ -10095,6 +10153,233 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	TextRender()->SetRenderFlags(0);
 	TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;
+		}
+		break;
+
+		case AC_BLK_LOCAL_LOGINS:
+		{
+	Column.HSplitTop(HeadlineHeight, &Label, &Column);
+	Ui()->DoLabel(&Label, "Logins locales (/login)", HeadlineFontSize, TEXTALIGN_ML);
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+
+	Column.HSplitTop(15.0f, &Label, &Column);
+	TextRender()->TextColor(0.45f, 0.90f, 0.60f, 0.95f);
+	const char *pSecNote = GameClient()->m_AClientLocalLogins.UsesDpapi() ?
+		"Solo local en esta PC (cifrado DPAPI). Nunca se sube a la nube." :
+		"Solo local en esta PC (ac_server_logins.dat). Nunca se sube a la nube.";
+	Ui()->DoLabel(&Label, pSecNote, 11.0f, TEXTALIGN_ML);
+	TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+
+	static int s_LoginMatchType = CAClientLocalLogins::MATCH_COMMUNITY;
+	static int s_LoginAutoSend = 1;
+	static bool s_ShowLoginSecret = false;
+	static CLineInputBuffered<128> s_LoginPatternInput;
+	static CLineInputBuffered<64> s_LoginLabelInput;
+	static CLineInputBuffered<128> s_LoginSecretInput;
+	static char s_aLoginStatus[128] = {};
+
+	// Quick presets
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	CUIRect PresetRow, PresetKog, PresetEgo, PresetCur;
+	Column.HSplitTop(LineSize, &PresetRow, &Column);
+	PresetRow.VSplitLeft(58.0f, &PresetKog, &PresetRow);
+	PresetRow.VSplitLeft(MarginExtraSmall, nullptr, &PresetRow);
+	PresetRow.VSplitLeft(58.0f, &PresetEgo, &PresetRow);
+	PresetRow.VSplitLeft(MarginExtraSmall, nullptr, &PresetRow);
+	PresetCur = PresetRow;
+
+	static CButtonContainer s_BtnPresetKog, s_BtnPresetEgo, s_BtnPresetCur;
+	if(DoButton_Menu(&s_BtnPresetKog, "KoG", 0, &PresetKog))
+	{
+		s_LoginMatchType = CAClientLocalLogins::MATCH_COMMUNITY;
+		s_LoginPatternInput.Set("kog");
+		s_LoginLabelInput.Set("KoG");
+		s_aLoginStatus[0] = '\0';
+	}
+	if(DoButton_Menu(&s_BtnPresetEgo, "EGO", 0, &PresetEgo))
+	{
+		s_LoginMatchType = CAClientLocalLogins::MATCH_COMMUNITY;
+		s_LoginPatternInput.Set("ego");
+		s_LoginLabelInput.Set("EGO");
+		s_aLoginStatus[0] = '\0';
+	}
+	if(DoButton_Menu(&s_BtnPresetCur, "Servidor actual", 0, &PresetCur))
+	{
+		if(Client()->State() == IClient::STATE_ONLINE)
+		{
+			const CServerInfo &SInfo = Client()->ServerInfo();
+			if(SInfo.m_aCommunityId[0] != '\0')
+			{
+				s_LoginMatchType = CAClientLocalLogins::MATCH_COMMUNITY;
+				s_LoginPatternInput.Set(SInfo.m_aCommunityId);
+				s_LoginLabelInput.Set(SInfo.m_aCommunityId);
+			}
+			else
+			{
+				s_LoginMatchType = CAClientLocalLogins::MATCH_ADDRESS;
+				s_LoginPatternInput.Set(Client()->ConnectAddressString());
+				s_LoginLabelInput.Set(SInfo.m_aName[0] != '\0' ? SInfo.m_aName : Client()->ConnectAddressString());
+			}
+			s_aLoginStatus[0] = '\0';
+		}
+		else
+		{
+			str_copy(s_aLoginStatus, "Conecta a un servidor para autocompletar.", sizeof(s_aLoginStatus));
+		}
+	}
+
+	// Match type selector
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	CUIRect TypeRow, TypeBtn0, TypeBtn1, TypeBtn2;
+	Column.HSplitTop(LineSize, &TypeRow, &Column);
+	const float TypeW = (TypeRow.w - MarginExtraSmall * 2.0f) / 3.0f;
+	TypeRow.VSplitLeft(TypeW, &TypeBtn0, &TypeRow);
+	TypeRow.VSplitLeft(MarginExtraSmall, nullptr, &TypeRow);
+	TypeRow.VSplitLeft(TypeW, &TypeBtn1, &TypeRow);
+	TypeRow.VSplitLeft(MarginExtraSmall, nullptr, &TypeRow);
+	TypeBtn2 = TypeRow;
+
+	static CButtonContainer s_BtnTypeComm, s_BtnTypeAddr, s_BtnTypeName;
+	if(DoButton_Menu(&s_BtnTypeComm, "Comunidad", s_LoginMatchType == CAClientLocalLogins::MATCH_COMMUNITY ? 1 : 0, &TypeBtn0))
+		s_LoginMatchType = CAClientLocalLogins::MATCH_COMMUNITY;
+	if(DoButton_Menu(&s_BtnTypeAddr, "IP:Puerto", s_LoginMatchType == CAClientLocalLogins::MATCH_ADDRESS ? 1 : 0, &TypeBtn1))
+		s_LoginMatchType = CAClientLocalLogins::MATCH_ADDRESS;
+	if(DoButton_Menu(&s_BtnTypeName, "Nombre", s_LoginMatchType == CAClientLocalLogins::MATCH_NAME ? 1 : 0, &TypeBtn2))
+		s_LoginMatchType = CAClientLocalLogins::MATCH_NAME;
+
+	// Pattern
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	CUIRect PatLabel, PatBox;
+	Column.HSplitTop(LineSize, &PatBox, &Column);
+	PatBox.VSplitLeft(96.0f, &PatLabel, &PatBox);
+	Ui()->DoLabel(&PatLabel, "Patron:", 12.0f, TEXTALIGN_ML);
+	s_LoginPatternInput.SetEmptyText("kog / ego / ip:puerto / nombre");
+	Ui()->DoEditBox(&s_LoginPatternInput, &PatBox, EditBoxFontSize);
+
+	// Label
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	CUIRect LblLabel, LblBox;
+	Column.HSplitTop(LineSize, &LblBox, &Column);
+	LblBox.VSplitLeft(96.0f, &LblLabel, &LblBox);
+	Ui()->DoLabel(&LblLabel, "Etiqueta:", 12.0f, TEXTALIGN_ML);
+	s_LoginLabelInput.SetEmptyText("Opcional (ej. KoG)");
+	Ui()->DoEditBox(&s_LoginLabelInput, &LblBox, EditBoxFontSize);
+
+	// Secret password (masked with SetHidden)
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	CUIRect SecLabel, SecBox, SecToggle;
+	Column.HSplitTop(LineSize, &SecBox, &Column);
+	SecBox.VSplitLeft(96.0f, &SecLabel, &SecBox);
+	SecBox.VSplitRight(58.0f, &SecBox, &SecToggle);
+	SecBox.VSplitRight(MarginExtraSmall, &SecBox, nullptr);
+	Ui()->DoLabel(&SecLabel, "Clave /login:", 12.0f, TEXTALIGN_ML);
+	s_LoginSecretInput.SetHidden(!s_ShowLoginSecret);
+	s_LoginSecretInput.SetEmptyText("Solo se envia con /login");
+	Ui()->DoEditBox(&s_LoginSecretInput, &SecBox, EditBoxFontSize);
+	static CButtonContainer s_BtnToggleSecret;
+	if(DoButton_Menu(&s_BtnToggleSecret, s_ShowLoginSecret ? "Ocultar" : "Ver", s_ShowLoginSecret ? 1 : 0, &SecToggle))
+		s_ShowLoginSecret = !s_ShowLoginSecret;
+
+	// Auto-send toggle + Save
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	DoButton_CheckBoxAutoVMarginAndSet(&s_LoginAutoSend, "Auto-enviar al entrar (1 vez o al pedir /login)", &s_LoginAutoSend, &Column, LineSize);
+
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	CUIRect SaveRow, SaveBtn, SendCurBtn;
+	Column.HSplitTop(LineSize + 2.0f, &SaveRow, &Column);
+	SaveRow.VSplitMid(&SaveBtn, &SendCurBtn, MarginExtraSmall);
+	static CButtonContainer s_BtnSaveLogin, s_BtnSendLoginCur;
+	if(DoButton_Menu(&s_BtnSaveLogin, "Guardar login local", 0, &SaveBtn))
+	{
+		if(GameClient()->m_AClientLocalLogins.AddOrUpdateEntry(
+			static_cast<CAClientLocalLogins::EMatchType>(s_LoginMatchType),
+			s_LoginPatternInput.GetString(),
+			s_LoginLabelInput.GetString(),
+			s_LoginSecretInput.GetString(),
+			s_LoginAutoSend != 0))
+		{
+			s_LoginSecretInput.Clear();
+			s_ShowLoginSecret = false;
+			str_copy(s_aLoginStatus, "Guardado localmente.", sizeof(s_aLoginStatus));
+		}
+		else
+		{
+			str_copy(s_aLoginStatus, "Completa patron y clave.", sizeof(s_aLoginStatus));
+		}
+	}
+	if(DoButton_Menu(&s_BtnSendLoginCur, "Enviar /login ahora", 0, &SendCurBtn))
+	{
+		if(Client()->State() == IClient::STATE_ONLINE)
+			GameClient()->m_AClientLocalLogins.SendForCurrentServer(true);
+		else
+			str_copy(s_aLoginStatus, "No estas conectado a un servidor.", sizeof(s_aLoginStatus));
+	}
+
+	if(s_aLoginStatus[0] != '\0')
+	{
+		Column.HSplitTop(14.0f, &Label, &Column);
+		TextRender()->TextColor(0.95f, 0.85f, 0.45f, 0.95f);
+		Ui()->DoLabel(&Label, s_aLoginStatus, 10.5f, TEXTALIGN_ML);
+		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
+
+	// Saved entries list
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
+	const auto &vLogins = GameClient()->m_AClientLocalLogins.GetEntries();
+	if(vLogins.empty())
+	{
+		Column.HSplitTop(15.0f, &Label, &Column);
+		TextRender()->TextColor(0.65f, 0.70f, 0.75f, 0.85f);
+		Ui()->DoLabel(&Label, "Sin logins guardados. Comando manual F1: ac_login", 10.5f, TEXTALIGN_ML);
+		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
+	else
+	{
+		static constexpr size_t MAX_INLINE_LOGINS = 32;
+		static CButtonContainer s_aLoginAutoBtns[MAX_INLINE_LOGINS];
+		static CButtonContainer s_aLoginSendBtns[MAX_INLINE_LOGINS];
+		static CButtonContainer s_aLoginDelBtns[MAX_INLINE_LOGINS];
+		const size_t ShowCount = std::min(vLogins.size(), MAX_INLINE_LOGINS);
+		for(size_t li = 0; li < ShowCount; ++li)
+		{
+			const auto &Entry = vLogins[li];
+			CUIRect Row, InfoRect, AutoBtn, SendBtn, DelBtn;
+			Column.HSplitTop(20.0f, &Row, &Column);
+			Row.VSplitRight(52.0f, &Row, &DelBtn);
+			Row.VSplitRight(MarginExtraSmall, &Row, nullptr);
+			Row.VSplitRight(48.0f, &Row, &SendBtn);
+			Row.VSplitRight(MarginExtraSmall, &Row, nullptr);
+			Row.VSplitRight(54.0f, &InfoRect, &AutoBtn);
+			InfoRect.VSplitRight(MarginExtraSmall, &InfoRect, nullptr);
+
+			char aEntryText[160];
+			str_format(aEntryText, sizeof(aEntryText), "%s [%s: %s]",
+				Entry.m_aLabel,
+				CAClientLocalLogins::GetMatchTypeLabel(Entry.m_Type),
+				Entry.m_aPattern);
+			Ui()->DoLabel(&InfoRect, aEntryText, 11.0f, TEXTALIGN_ML);
+
+			if(DoButton_Menu(&s_aLoginAutoBtns[li], Entry.m_AutoSend ? "Auto" : "Manual", Entry.m_AutoSend ? 1 : 0, &AutoBtn))
+				GameClient()->m_AClientLocalLogins.ToggleAutoSend(li);
+			if(DoButton_Menu(&s_aLoginSendBtns[li], "Usar", 0, &SendBtn))
+				GameClient()->m_AClientLocalLogins.SendEntryNow(li);
+			if(DoButton_Menu(&s_aLoginDelBtns[li], "Borrar", 0, &DelBtn))
+			{
+				GameClient()->m_AClientLocalLogins.RemoveEntry(li);
+				break;
+			}
+			Column.HSplitTop(2.0f, nullptr, &Column);
+		}
+	}
+
+	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	Column.HSplitTop(14.0f, &Label, &Column);
+	TextRender()->TextColor(0.65f, 0.70f, 0.75f, 0.85f);
+	Ui()->DoLabel(&Label, "Bind/F1 manual: ac_login (no expone la clave en consola)", 10.5f, TEXTALIGN_ML);
+	TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	s_SectionBoxesAc.back().h = Column.y - s_SectionBoxesAc.back().y;

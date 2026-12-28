@@ -92,6 +92,8 @@
 #include "components/tclient/aclient_music_share.h"
 #include "components/tclient/aclient_voice.h"
 #include "components/tclient/aclient_voice_text.h"
+#include "components/tclient/aclient_mutes.h"
+#include "components/tclient/aclient_local_logins.h"
 #include "components/tclient/hud_layout.h"
 #include "components/tclient/hud_editor.h"
 #include "components/tclient/gradient.h"
@@ -257,6 +259,8 @@ public:
 	CAClientGameSkins m_AClientGameSkins;
 	CAClientVoice m_AClientVoice;
 	CAClientVoiceText m_AClientVoiceText;
+	CAClientMutes m_AClientMutes;
+	CAClientLocalLogins m_AClientLocalLogins;
 	CAClientMusicShare m_AClientMusicShare;
 	CHudEditor m_HudEditor;
 	CAcGradient m_AcGradient;

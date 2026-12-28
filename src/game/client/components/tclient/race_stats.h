@@ -71,6 +71,7 @@ public:
 		vec2 m_LastHammerPos;
 		int m_LastFreezeTick;
 		bool m_WasFrozen;
+		bool m_WasInactiveOrSpec;
 		bool m_WasSoleSurvivor;
 		int m_SoleSurvivorTicks;
 
@@ -91,6 +92,7 @@ public:
 			m_LastHammerPos = vec2(0.0f, 0.0f);
 			m_LastFreezeTick = 0;
 			m_WasFrozen = false;
+			m_WasInactiveOrSpec = false;
 			m_WasSoleSurvivor = false;
 			m_SoleSurvivorTicks = 0;
 

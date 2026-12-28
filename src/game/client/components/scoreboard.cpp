@@ -1670,7 +1670,10 @@ CUi::EPopupMenuFunctionResult CScoreboard::CScoreboardPopupContext::Render(void 
 
 			if(pUi->DoButton_FontIcon(&pPopupContext->m_MuteAction, FontIcon::BAN, Client.m_ChatIgnore, &Action, BUTTONFLAG_LEFT, ActionCorners))
 			{
-				Client.m_ChatIgnore ^= 1;
+				if(pScoreboard->GameClient()->m_AClientMutes.CanPersistName(Client.m_aName))
+					Client.m_ChatIgnore = pScoreboard->GameClient()->m_AClientMutes.ToggleMuted(Client.m_aName);
+				else
+					Client.m_ChatIgnore ^= 1;
 			}
 			pScoreboard->GameClient()->m_Tooltips.DoToolTip(&pPopupContext->m_MuteAction, &Action, Client.m_ChatIgnore ? Localize("Unmute") : Localize("Mute"));
 

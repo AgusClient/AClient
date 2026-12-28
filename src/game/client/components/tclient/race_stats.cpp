@@ -675,6 +675,8 @@ void CRaceStats::OnMessage(int MsgType, void *pRawMsg)
 		if(pMsg->m_Victim >= 0 && pMsg->m_Victim < MAX_CLIENTS)
 		{
 			m_aPlayerStats[pMsg->m_Victim].m_Deaths++;
+			m_aPlayerStats[pMsg->m_Victim].m_WasFrozen = false;
+			m_aPlayerStats[pMsg->m_Victim].m_WasInactiveOrSpec = false;
 			m_StatsDirty = true;
 			if(pMsg->m_Victim == LocalClientId)
 			{
@@ -703,6 +705,8 @@ void CRaceStats::OnMessage(int MsgType, void *pRawMsg)
 				if(GameClient()->m_Teams.Team(i) == pMsg->m_Team)
 				{
 					m_aPlayerStats[i].m_Deaths++;
+					m_aPlayerStats[i].m_WasFrozen = false;
+					m_aPlayerStats[i].m_WasInactiveOrSpec = false;
 					m_StatsDirty = true;
 					if(i == LocalClientId)
 					{
@@ -796,13 +800,20 @@ void CRaceStats::OnRender()
 		m_SoleSurvivorCID = -1;
 		for(int i = 0; i < MAX_CLIENTS; i++)
 		{
-			if(!GameClient()->m_Snap.m_apPlayerInfos[i] || !GameClient()->m_Snap.m_aCharacters[i].m_Active)
+			if(!GameClient()->m_Snap.m_apPlayerInfos[i])
 			{
 				m_aPlayerStats[i].m_WasFrozen = false;
+				m_aPlayerStats[i].m_WasInactiveOrSpec = false;
 				continue;
 			}
 			const auto &ClientData = GameClient()->m_aClients[i];
+			if(!GameClient()->m_Snap.m_aCharacters[i].m_Active || ClientData.m_Spec || ClientData.m_Paused)
+			{
+				m_aPlayerStats[i].m_WasInactiveOrSpec = true;
+				continue;
+			}
 			m_aPlayerStats[i].m_WasFrozen = (ClientData.m_FreezeEnd != 0 || ClientData.m_DeepFrozen || ClientData.m_LiveFrozen);
+			m_aPlayerStats[i].m_WasInactiveOrSpec = false;
 			m_aPlayerStats[i].m_LastAttackTick = GameClient()->m_Snap.m_aCharacters[i].m_Cur.m_AttackTick;
 			m_aPlayerStats[i].m_LastHookState = GameClient()->m_Snap.m_aCharacters[i].m_Cur.m_HookState;
 			m_aPlayerStats[i].m_SoleSurvivorTicks = 0;
@@ -870,18 +881,44 @@ void CRaceStats::OnRender()
 		// FASE 2: Métricas por jugador y resolución de Saves por descongelación
 		for(int i = 0; i < MAX_CLIENTS; i++)
 		{
-			if(!GameClient()->m_Snap.m_apPlayerInfos[i] || !GameClient()->m_Snap.m_aCharacters[i].m_Active)
+			if(!GameClient()->m_Snap.m_apPlayerInfos[i])
 			{
 				m_aPlayerStats[i].m_WasFrozen = false;
+				m_aPlayerStats[i].m_WasInactiveOrSpec = false;
 				continue;
 			}
 
 			const auto &ClientData = GameClient()->m_aClients[i];
+			if(!GameClient()->m_Snap.m_aCharacters[i].m_Active || ClientData.m_Spec || ClientData.m_Paused)
+			{
+				m_aPlayerStats[i].m_WasInactiveOrSpec = true;
+				continue;
+			}
+
 			const auto &Char = GameClient()->m_Snap.m_aCharacters[i];
 			bool IsLocal = (i == LocalClientId);
 
 			// Usar el estado real confirmado para evitar parpadeos y desincronizaciones de predicción
 			bool IsFrozen = (ClientData.m_FreezeEnd != 0 || ClientData.m_DeepFrozen || ClientData.m_LiveFrozen);
+
+			// Si el jugador volvio de /spec o /pause, resincronizar estado sin contar freeze ni save falsos
+			if(m_aPlayerStats[i].m_WasInactiveOrSpec)
+			{
+				m_aPlayerStats[i].m_WasFrozen = IsFrozen;
+				m_aPlayerStats[i].m_LastHookState = Char.m_Cur.m_HookState;
+				m_aPlayerStats[i].m_LastAttackTick = Char.m_Cur.m_AttackTick;
+				m_aPlayerStats[i].m_WasInactiveOrSpec = false;
+				if(GameClient()->m_Teams.Team(i) == CurrentTeam)
+				{
+					TeamActivePlayers++;
+					if(!IsFrozen)
+					{
+						TeamUnfrozenPlayers++;
+						LastUnfrozenCID = i;
+					}
+				}
+				continue;
+			}
 
 			if(GameClient()->m_Teams.Team(i) == CurrentTeam)
 			{

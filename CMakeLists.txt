@@ -2978,6 +2978,10 @@ if(CLIENT)
     components/tclient/aclient_voice.h
     components/tclient/aclient_voice_text.cpp
     components/tclient/aclient_voice_text.h
+    components/tclient/aclient_mutes.cpp
+    components/tclient/aclient_mutes.h
+    components/tclient/aclient_local_logins.cpp
+    components/tclient/aclient_local_logins.h
     components/tclient/aclient_music_share.cpp
     components/tclient/aclient_music_share.h
     components/tclient/aclient_single_assets.h
