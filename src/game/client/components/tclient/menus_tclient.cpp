@@ -12560,7 +12560,7 @@ void CMenus::RenderSettingsAClientProfiles(CUIRect MainView)
 	// ==========================================
 	if(IsTeamMode)
 	{
-		static int s_TeamCommonMode = 0; // 0 = Unfinish en comun, 1 = Terminados en comun
+		static int s_TeamCommonMode = 0; // 0 = Unfinish, 1 = Terminados, 2 = Teamrank
 		CUIRect TeamControls;
 		Content.HSplitTop(LineHeight, &TeamControls, &Content);
 		Content.HSplitTop(Margin, nullptr, &Content);
@@ -12615,7 +12615,16 @@ void CMenus::RenderSettingsAClientProfiles(CUIRect MainView)
 		const char *pStatusText = Profiles.TeamStatusMsg();
 		if(Profiles.TeamComparisonReady())
 		{
-			if(s_TeamCommonMode == 1)
+			if(s_TeamCommonMode == 2)
+			{
+				if(Profiles.TeamPlayers().size() < 2)
+					str_copy(aTeamStatusBuf, "Agrega al menos 2 jugadores para ver teamranks juntos", sizeof(aTeamStatusBuf));
+				else if(IsKoG)
+					str_format(aTeamStatusBuf, sizeof(aTeamStatusBuf), "%zu mejores runs hechas juntos en KoG", Profiles.CommonTeamRankMaps().size());
+				else
+					str_format(aTeamStatusBuf, sizeof(aTeamStatusBuf), "%zu teamranks juntos en DDNet", Profiles.CommonTeamRankMaps().size());
+			}
+			else if(s_TeamCommonMode == 1)
 				str_format(aTeamStatusBuf, sizeof(aTeamStatusBuf), "%zu mapas terminados en comun para el equipo", Profiles.CommonFinishedMaps().size());
 			else
 				str_format(aTeamStatusBuf, sizeof(aTeamStatusBuf), "%zu mapas incompletos en comun para el equipo", Profiles.CommonUnfinishedMaps().size());
@@ -12728,33 +12737,46 @@ void CMenus::RenderSettingsAClientProfiles(CUIRect MainView)
 		RightHeader.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.35f), IGraphics::CORNER_T, 4.0f);
 		RightHeader.Margin(3.0f, &RightHeader);
 
-		CUIRect MapFilterBox, SortBtnRect, RightTitle, ModeUnfinBtn, ModeFinBtn;
+		CUIRect MapFilterBox, SortBtnRect, RightTitle, ModeUnfinBtn, ModeFinBtn, ModeTeamRankBtn;
 		RightHeader.VSplitRight(140.0f, &RightTitle, &MapFilterBox);
 		RightTitle.VSplitRight(4.0f, &RightTitle, nullptr);
 		RightTitle.VSplitRight(96.0f, &RightTitle, &SortBtnRect);
 		RightTitle.VSplitRight(6.0f, &RightTitle, nullptr);
 
-		// Mode switcher: Unfinish en comun vs Terminados en comun
-		const float ModeBtnW = std::min(128.0f, RightTitle.w * 0.5f);
+		// Mode switcher: Unfinish | Terminados | Teamrank
+		const float ModeBtnW = std::min(104.0f, RightTitle.w / 3.0f);
 		RightTitle.VSplitLeft(ModeBtnW, &ModeUnfinBtn, &RightTitle);
 		RightTitle.VSplitLeft(ModeBtnW, &ModeFinBtn, &RightTitle);
+		RightTitle.VSplitLeft(ModeBtnW, &ModeTeamRankBtn, &RightTitle);
 
-		static CButtonContainer s_BtnModeUnfin, s_BtnModeFin;
+		static CButtonContainer s_BtnModeUnfin, s_BtnModeFin, s_BtnModeTeamRank;
 		const ColorRGBA ActiveUnfinCol = IsKoG ? ColorRGBA(0.86f, 0.44f, 0.12f, 0.90f) : ColorRGBA(0.18f, 0.54f, 0.86f, 0.90f);
 		const ColorRGBA ActiveFinCol = ColorRGBA(0.18f, 0.64f, 0.38f, 0.90f);
+		const ColorRGBA ActiveTrCol = ColorRGBA(0.84f, 0.58f, 0.14f, 0.92f);
 		const ColorRGBA InactiveModeCol = ColorRGBA(0.16f, 0.18f, 0.24f, 0.80f);
-		if(DoColorBtn(&s_BtnModeUnfin, "Unfinish en comun", &ModeUnfinBtn, s_TeamCommonMode == 0 ? ActiveUnfinCol : InactiveModeCol, IGraphics::CORNER_L, 3.0f, 10.0f, s_TeamCommonMode == 0))
+		if(DoColorBtn(&s_BtnModeUnfin, "Unfinish", &ModeUnfinBtn, s_TeamCommonMode == 0 ? ActiveUnfinCol : InactiveModeCol, IGraphics::CORNER_L, 3.0f, 10.0f, s_TeamCommonMode == 0))
 			s_TeamCommonMode = 0;
-		if(DoColorBtn(&s_BtnModeFin, "Terminados en comun", &ModeFinBtn, s_TeamCommonMode == 1 ? ActiveFinCol : InactiveModeCol, IGraphics::CORNER_R, 3.0f, 10.0f, s_TeamCommonMode == 1))
+		if(DoColorBtn(&s_BtnModeFin, "Terminados", &ModeFinBtn, s_TeamCommonMode == 1 ? ActiveFinCol : InactiveModeCol, IGraphics::CORNER_NONE, 0.0f, 10.0f, s_TeamCommonMode == 1))
 			s_TeamCommonMode = 1;
+		if(DoColorBtn(&s_BtnModeTeamRank, "Teamrank", &ModeTeamRankBtn, s_TeamCommonMode == 2 ? ActiveTrCol : InactiveModeCol, IGraphics::CORNER_R, 3.0f, 10.0f, s_TeamCommonMode == 2))
+			s_TeamCommonMode = 2;
 
-		static int s_TeamMapSortMode = 0; // 0 = A-Z, 1 = Puntos desc, 2 = Puntos asc
+		static int s_TeamMapSortMode = 0; // 0 = Default (Teamrank en DDNet Teamrank / A-Z en resto), 1 = Puntos desc, 2 = Puntos asc, 3 = A-Z (en DDNet Teamrank)
+		const bool HasTeamRankSort = (s_TeamCommonMode == 2 && !IsKoG);
+		if(!HasTeamRankSort && s_TeamMapSortMode == 3)
+			s_TeamMapSortMode = 0;
 		static CButtonContainer s_BtnTeamSort;
-		const char *pTeamSortLabel = s_TeamMapSortMode == 1 ? TCLocalize("Puntos (Mayor)") : (s_TeamMapSortMode == 2 ? TCLocalize("Puntos (Menor)") : TCLocalize("Orden: A-Z"));
+		const char *pTeamSortLabel = TCLocalize("Orden: A-Z");
+		if(s_TeamMapSortMode == 0 && HasTeamRankSort)
+			pTeamSortLabel = "Orden: #Rank";
+		else if(s_TeamMapSortMode == 1)
+			pTeamSortLabel = TCLocalize("Puntos (Mayor)");
+		else if(s_TeamMapSortMode == 2)
+			pTeamSortLabel = TCLocalize("Puntos (Menor)");
 		const ColorRGBA TeamSortCol = s_TeamMapSortMode == 1 ? ColorRGBA(0.78f, 0.54f, 0.14f, 0.88f) : (s_TeamMapSortMode == 2 ? ColorRGBA(0.16f, 0.56f, 0.52f, 0.88f) : ColorRGBA(0.22f, 0.25f, 0.34f, 0.82f));
 		if(DoColorBtn(&s_BtnTeamSort, pTeamSortLabel, &SortBtnRect, TeamSortCol, IGraphics::CORNER_ALL, 3.0f, 10.0f, s_TeamMapSortMode != 0))
 		{
-			s_TeamMapSortMode = (s_TeamMapSortMode + 1) % 3;
+			s_TeamMapSortMode = (s_TeamMapSortMode + 1) % (HasTeamRankSort ? 4 : 3);
 		}
 
 		static CLineInputBuffered<64> s_TeamMapFilter;
@@ -12832,7 +12854,7 @@ void CMenus::RenderSettingsAClientProfiles(CUIRect MainView)
 			for(char *p = aFilterLower; *p; ++p) *p = (char)tolower((unsigned char)*p);
 		}
 
-		const auto &vCommonMaps = (s_TeamCommonMode == 1) ? Profiles.CommonFinishedMaps() : Profiles.CommonUnfinishedMaps();
+		const auto &vCommonMaps = (s_TeamCommonMode == 2) ? Profiles.CommonTeamRankMaps() : ((s_TeamCommonMode == 1) ? Profiles.CommonFinishedMaps() : Profiles.CommonUnfinishedMaps());
 		std::vector<size_t> vFilteredIdx;
 		vFilteredIdx.reserve(vCommonMaps.size());
 		for(size_t i = 0; i < vCommonMaps.size(); ++i)
@@ -12866,6 +12888,12 @@ void CMenus::RenderSettingsAClientProfiles(CUIRect MainView)
 				const int Pb = vCommonMaps[B].m_Points > 0 ? vCommonMaps[B].m_Points : 999999;
 				if(Pa != Pb)
 					return Pa < Pb;
+				return str_comp_nocase(vCommonMaps[A].m_aMap, vCommonMaps[B].m_aMap) < 0;
+			});
+		}
+		else if(s_TeamMapSortMode == 3)
+		{
+			std::stable_sort(vFilteredIdx.begin(), vFilteredIdx.end(), [&](size_t A, size_t B) {
 				return str_comp_nocase(vCommonMaps[A].m_aMap, vCommonMaps[B].m_aMap) < 0;
 			});
 		}
@@ -12946,6 +12974,42 @@ void CMenus::RenderSettingsAClientProfiles(CUIRect MainView)
 					ItemRect.VSplitRight(6.0f, &ItemRect, nullptr);
 				}
 
+				if(s_TeamCommonMode == 2)
+				{
+					if(M.m_Time > 0.0f)
+					{
+						CUIRect TimeCol;
+						ItemRect.VSplitRight(64.0f, &ItemRect, &TimeCol);
+						ItemRect.VSplitRight(6.0f, &ItemRect, nullptr);
+						const int TotalCs = static_cast<int>(M.m_Time * 100.0f + 0.5f);
+						const int Cs = TotalCs % 100;
+						const int TotalSec = TotalCs / 100;
+						const int Sec = TotalSec % 60;
+						const int Min = (TotalSec / 60) % 60;
+						const int Hrs = TotalSec / 3600;
+						char aTimeBuf[24];
+						if(Hrs > 0)
+							str_format(aTimeBuf, sizeof(aTimeBuf), "%d:%02d:%02d", Hrs, Min, Sec);
+						else
+							str_format(aTimeBuf, sizeof(aTimeBuf), "%02d:%02d.%02d", Min, Sec, Cs);
+						TextRender()->TextColor(0.55f, 0.88f, 1.0f, 0.95f);
+						Ui()->DoLabel(&TimeCol, aTimeBuf, 10.5f, TEXTALIGN_MR);
+					}
+					if(M.m_TeamRank > 0)
+					{
+						CUIRect RankCol;
+						ItemRect.VSplitRight(58.0f, &ItemRect, &RankCol);
+						ItemRect.VSplitRight(6.0f, &ItemRect, nullptr);
+						char aRankBuf[24];
+						str_format(aRankBuf, sizeof(aRankBuf), "#%d", M.m_TeamRank);
+						if(M.m_TeamRank <= 10)
+							TextRender()->TextColor(1.0f, 0.84f, 0.25f, 1.0f);
+						else
+							TextRender()->TextColor(0.92f, 0.72f, 0.30f, 0.95f);
+						Ui()->DoLabel(&RankCol, aRankBuf, 10.5f, TEXTALIGN_MR);
+					}
+				}
+
 				TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 				Ui()->DoLabel(&ItemRect, M.m_aMap, 11.5f, TEXTALIGN_ML);
 			}
@@ -12962,6 +13026,15 @@ void CMenus::RenderSettingsAClientProfiles(CUIRect MainView)
 					Ui()->DoLabel(&EmptyLabel, TCLocalize("Agrega jugadores para comparar mapas del equipo"), 11.0f, TEXTALIGN_MC);
 				else if(!Profiles.TeamComparisonReady())
 					Ui()->DoLabel(&EmptyLabel, TCLocalize("Cargando perfiles de los miembros del equipo..."), 11.0f, TEXTALIGN_MC);
+				else if(s_TeamCommonMode == 2)
+				{
+					if(Profiles.TeamPlayers().size() < 2)
+						Ui()->DoLabel(&EmptyLabel, "Agrega al menos 2 jugadores para ver teamranks juntos", 11.0f, TEXTALIGN_MC);
+					else if(IsKoG)
+						Ui()->DoLabel(&EmptyLabel, "No se encontraron mejores runs hechas juntos en KoG", 11.0f, TEXTALIGN_MC);
+					else
+						Ui()->DoLabel(&EmptyLabel, "No se encontraron teamranks en comun en DDNet", 11.0f, TEXTALIGN_MC);
+				}
 				else if(s_TeamCommonMode == 1)
 					Ui()->DoLabel(&EmptyLabel, "No se encontraron mapas terminados en comun", 11.0f, TEXTALIGN_MC);
 				else

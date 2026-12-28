@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -356,7 +357,11 @@ void CPlayerProfiles::ProcessHttpResponse()
 							}
 							else if(Finishes > 0)
 							{
-								Profile.m_vFinishedMaps.push_back(pMapName);
+								CDDNetMapFinishInfo FinInfo{};
+								str_copy(FinInfo.m_aMap, pMapName);
+								FinInfo.m_TeamRank = MapInfo["team_rank"].type == json_integer ? (int)MapInfo["team_rank"].u.integer : 0;
+								FinInfo.m_Time = (float)(MapInfo["time"].type == json_double ? MapInfo["time"].u.dbl : (MapInfo["time"].type == json_integer ? (double)MapInfo["time"].u.integer : 0.0));
+								Profile.m_vFinishedMaps.push_back(FinInfo);
 							}
 						}
 					}
@@ -957,6 +962,7 @@ void CPlayerProfiles::ClearTeamPlayers()
 	m_qTeamPendingKoG.clear();
 	m_vCommonUnfinishedMaps.clear();
 	m_vCommonFinishedMaps.clear();
+	m_vCommonTeamRankMaps.clear();
 	m_TeamComparisonReady = false;
 	str_copy(m_aTeamStatusMsg, "");
 }
@@ -997,6 +1003,7 @@ void CPlayerProfiles::ComputeTeamCommonUnfinished()
 {
 	m_vCommonUnfinishedMaps.clear();
 	m_vCommonFinishedMaps.clear();
+	m_vCommonTeamRankMaps.clear();
 	m_TeamComparisonReady = false;
 
 	if(m_vTeamPlayers.empty())
@@ -1030,13 +1037,25 @@ void CPlayerProfiles::ComputeTeamCommonUnfinished()
 		return;
 	}
 
+	struct STeamRankAccum
+	{
+		int m_Count = 0;
+		std::string m_Map;
+		int m_TeamRank = 0;
+		float m_Time = 0.0f;
+	};
+
 	std::unordered_map<std::string, int> UnfinCounts;
 	std::unordered_map<std::string, int> FinCounts;
+	std::unordered_map<std::string, STeamRankAccum> TeamRankCounts;
+
+	const int TeamSize = (int)m_vTeamPlayers.size();
 
 	for(const auto &Name : m_vTeamPlayers)
 	{
 		std::unordered_set<std::string> UniqueUnfin;
 		std::unordered_set<std::string> UniqueFin;
+		std::unordered_set<std::string> UniqueTeamRankKeys;
 		if(IsKoG)
 		{
 			CKoGPlayerProfile Prof{};
@@ -1051,8 +1070,32 @@ void CPlayerProfiles::ComputeTeamCommonUnfinished()
 				UniqueFin.reserve(Prof.m_vFinishes.size());
 				for(const auto &Fin : Prof.m_vFinishes)
 				{
-					if(Fin.m_aMap[0] != '\0')
-						UniqueFin.emplace(Fin.m_aMap);
+					if(Fin.m_aMap[0] == '\0')
+						continue;
+					UniqueFin.emplace(Fin.m_aMap);
+
+					if(TeamSize >= 2 && Fin.m_Time > 0.0f)
+					{
+						const int TimeCs = (int)std::lround(Fin.m_Time * 100.0f);
+						char aRunKey[160];
+						if(Fin.m_aTimestamp[0] != '\0')
+							str_format(aRunKey, sizeof(aRunKey), "%s|%s|%d", Fin.m_aMap, Fin.m_aTimestamp, TimeCs);
+						else
+							str_format(aRunKey, sizeof(aRunKey), "%s|%s|%d", Fin.m_aMap, Fin.m_aServer, TimeCs);
+
+						std::string KeyStr(aRunKey);
+						if(UniqueTeamRankKeys.insert(KeyStr).second)
+						{
+							STeamRankAccum &Acc = TeamRankCounts[KeyStr];
+							if(Acc.m_Count == 0)
+							{
+								Acc.m_Map = Fin.m_aMap;
+								Acc.m_TeamRank = 0;
+								Acc.m_Time = Fin.m_Time;
+							}
+							Acc.m_Count++;
+						}
+					}
 				}
 			}
 		}
@@ -1068,10 +1111,34 @@ void CPlayerProfiles::ComputeTeamCommonUnfinished()
 						UniqueUnfin.insert(MapName);
 				}
 				UniqueFin.reserve(Prof.m_vFinishedMaps.size());
-				for(const auto &MapName : Prof.m_vFinishedMaps)
+				for(const auto &FinInfo : Prof.m_vFinishedMaps)
 				{
-					if(!MapName.empty())
-						UniqueFin.insert(MapName);
+					if(FinInfo.m_aMap[0] == '\0')
+						continue;
+					UniqueFin.emplace(FinInfo.m_aMap);
+
+					if(TeamSize >= 2 && FinInfo.m_TeamRank > 0)
+					{
+						char aTrKey[96];
+						str_format(aTrKey, sizeof(aTrKey), "%s#%d", FinInfo.m_aMap, FinInfo.m_TeamRank);
+						std::string KeyStr(aTrKey);
+						if(UniqueTeamRankKeys.insert(KeyStr).second)
+						{
+							STeamRankAccum &Acc = TeamRankCounts[KeyStr];
+							if(Acc.m_Count == 0)
+							{
+								Acc.m_Map = FinInfo.m_aMap;
+								Acc.m_TeamRank = FinInfo.m_TeamRank;
+								Acc.m_Time = FinInfo.m_Time;
+							}
+							else if(FinInfo.m_Time > Acc.m_Time)
+							{
+								// If one teammate has a faster solo/other run, the slower personal best matches the shared team run
+								Acc.m_Time = FinInfo.m_Time;
+							}
+							Acc.m_Count++;
+						}
+					}
 				}
 			}
 		}
@@ -1084,7 +1151,38 @@ void CPlayerProfiles::ComputeTeamCommonUnfinished()
 
 	EnsureKoGMapsMetaLoaded();
 
-	const int TeamSize = (int)m_vTeamPlayers.size();
+	auto FillMapMeta = [&](const char *pMapName, CTeamUnfinishedMap &M) {
+		str_copy(M.m_aMap, pMapName);
+		if(IsKoG)
+		{
+			CMapMetadata Meta{};
+			if(GetKoGMapMeta(pMapName, Meta))
+			{
+				str_copy(M.m_aCategory, Meta.m_aCategory);
+				M.m_Points = Meta.m_Points;
+			}
+			else
+			{
+				str_copy(M.m_aCategory, "KoG");
+				M.m_Points = 0;
+			}
+		}
+		else
+		{
+			CMapMetadata Meta{};
+			if(GetDDNetMapMeta(pMapName, Meta))
+			{
+				str_copy(M.m_aCategory, Meta.m_aCategory);
+				M.m_Points = Meta.m_Points;
+			}
+			else
+			{
+				str_copy(M.m_aCategory, "DDNet");
+				M.m_Points = 0;
+			}
+		}
+	};
+
 	auto BuildCommonList = [&](const std::unordered_map<std::string, int> &Counts, std::vector<CTeamUnfinishedMap> &OutVec) {
 		OutVec.reserve(Counts.size());
 		for(const auto &Pair : Counts)
@@ -1093,37 +1191,7 @@ void CPlayerProfiles::ComputeTeamCommonUnfinished()
 				continue;
 
 			CTeamUnfinishedMap M{};
-			str_copy(M.m_aMap, Pair.first.c_str());
-
-			if(IsKoG)
-			{
-				CMapMetadata Meta{};
-				if(GetKoGMapMeta(Pair.first.c_str(), Meta))
-				{
-					str_copy(M.m_aCategory, Meta.m_aCategory);
-					M.m_Points = Meta.m_Points;
-				}
-				else
-				{
-					str_copy(M.m_aCategory, "KoG");
-					M.m_Points = 0;
-				}
-			}
-			else
-			{
-				CMapMetadata Meta{};
-				if(GetDDNetMapMeta(Pair.first.c_str(), Meta))
-				{
-					str_copy(M.m_aCategory, Meta.m_aCategory);
-					M.m_Points = Meta.m_Points;
-				}
-				else
-				{
-					str_copy(M.m_aCategory, "DDNet");
-					M.m_Points = 0;
-				}
-			}
-
+			FillMapMeta(Pair.first.c_str(), M);
 			OutVec.push_back(M);
 		}
 
@@ -1135,6 +1203,35 @@ void CPlayerProfiles::ComputeTeamCommonUnfinished()
 
 	BuildCommonList(UnfinCounts, m_vCommonUnfinishedMaps);
 	BuildCommonList(FinCounts, m_vCommonFinishedMaps);
+
+	if(TeamSize >= 2)
+	{
+		m_vCommonTeamRankMaps.reserve(TeamRankCounts.size());
+		for(const auto &Pair : TeamRankCounts)
+		{
+			if(Pair.second.m_Count != TeamSize)
+				continue;
+
+			CTeamUnfinishedMap M{};
+			FillMapMeta(Pair.second.m_Map.c_str(), M);
+			M.m_TeamRank = Pair.second.m_TeamRank;
+			M.m_Time = Pair.second.m_Time;
+			m_vCommonTeamRankMaps.push_back(M);
+		}
+
+		std::sort(m_vCommonTeamRankMaps.begin(), m_vCommonTeamRankMaps.end(),
+			[](const CTeamUnfinishedMap &a, const CTeamUnfinishedMap &b) {
+				if(a.m_TeamRank != b.m_TeamRank)
+				{
+					if(a.m_TeamRank == 0)
+						return false;
+					if(b.m_TeamRank == 0)
+						return true;
+					return a.m_TeamRank < b.m_TeamRank;
+				}
+				return str_comp_nocase(a.m_aMap, b.m_aMap) < 0;
+			});
+	}
 
 	m_TeamComparisonReady = true;
 	str_format(m_aTeamStatusMsg, sizeof(m_aTeamStatusMsg), "%zu mapas incompletos en comun para el equipo", m_vCommonUnfinishedMaps.size());

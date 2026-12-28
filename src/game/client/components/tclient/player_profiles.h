@@ -40,6 +40,13 @@ struct CDDNetFinish
 	int64_t m_Timestamp;
 };
 
+struct CDDNetMapFinishInfo
+{
+	char m_aMap[64];
+	int m_TeamRank;
+	float m_Time;
+};
+
 struct CDDNetPlayerProfile
 {
 	char m_aName[MAX_NAME_LENGTH];
@@ -53,7 +60,7 @@ struct CDDNetPlayerProfile
 	std::vector<CDDNetCategoryStats> m_vCategories;
 	std::vector<CDDNetFinish> m_vLastFinishes;
 	std::vector<std::string> m_vUnfinishedMaps;
-	std::vector<std::string> m_vFinishedMaps;
+	std::vector<CDDNetMapFinishInfo> m_vFinishedMaps;
 
 	int64_t m_CachedTime;
 	bool m_Valid;
@@ -67,6 +74,8 @@ struct CTeamUnfinishedMap
 	char m_aMap[64];
 	char m_aCategory[32];
 	int m_Points;
+	int m_TeamRank;
+	float m_Time;
 };
 
 struct CMapMetadata
@@ -230,6 +239,7 @@ public:
 	const std::vector<std::string> &TeamPlayers() const { return m_vTeamPlayers; }
 	const std::vector<CTeamUnfinishedMap> &CommonUnfinishedMaps() const { return m_vCommonUnfinishedMaps; }
 	const std::vector<CTeamUnfinishedMap> &CommonFinishedMaps() const { return m_vCommonFinishedMaps; }
+	const std::vector<CTeamUnfinishedMap> &CommonTeamRankMaps() const { return m_vCommonTeamRankMaps; }
 	const char *TeamStatusMsg() const { return m_aTeamStatusMsg; }
 	bool TeamComparisonReady() const { return m_TeamComparisonReady; }
 
@@ -240,6 +250,7 @@ private:
 	std::vector<std::string> m_vTeamPlayers;
 	std::vector<CTeamUnfinishedMap> m_vCommonUnfinishedMaps;
 	std::vector<CTeamUnfinishedMap> m_vCommonFinishedMaps;
+	std::vector<CTeamUnfinishedMap> m_vCommonTeamRankMaps;
 	std::deque<std::string> m_qTeamPendingDDNet;
 	std::deque<std::string> m_qTeamPendingKoG;
 	bool m_TeamComparisonReady = false;
