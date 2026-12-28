@@ -12560,6 +12560,7 @@ void CMenus::RenderSettingsAClientProfiles(CUIRect MainView)
 	// ==========================================
 	if(IsTeamMode)
 	{
+		static int s_TeamCommonMode = 0; // 0 = Unfinish en comun, 1 = Terminados en comun
 		CUIRect TeamControls;
 		Content.HSplitTop(LineHeight, &TeamControls, &Content);
 		Content.HSplitTop(Margin, nullptr, &Content);
@@ -12610,8 +12611,18 @@ void CMenus::RenderSettingsAClientProfiles(CUIRect MainView)
 
 		// Status text on right side of controls
 		TeamControls.VSplitLeft(Margin * 2.0f, nullptr, &TeamControls);
+		char aTeamStatusBuf[128];
+		const char *pStatusText = Profiles.TeamStatusMsg();
+		if(Profiles.TeamComparisonReady())
+		{
+			if(s_TeamCommonMode == 1)
+				str_format(aTeamStatusBuf, sizeof(aTeamStatusBuf), "%zu mapas terminados en comun para el equipo", Profiles.CommonFinishedMaps().size());
+			else
+				str_format(aTeamStatusBuf, sizeof(aTeamStatusBuf), "%zu mapas incompletos en comun para el equipo", Profiles.CommonUnfinishedMaps().size());
+			pStatusText = aTeamStatusBuf;
+		}
 		TextRender()->TextColor(0.85f, 0.85f, 0.85f, 0.9f);
-		Ui()->DoLabel(&TeamControls, Profiles.TeamStatusMsg(), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&TeamControls, pStatusText, 11.0f, TEXTALIGN_ML);
 		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 
 		// Two-column layout
@@ -12717,11 +12728,25 @@ void CMenus::RenderSettingsAClientProfiles(CUIRect MainView)
 		RightHeader.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.35f), IGraphics::CORNER_T, 4.0f);
 		RightHeader.Margin(3.0f, &RightHeader);
 
-		CUIRect MapFilterBox, SortBtnRect, RightTitle;
+		CUIRect MapFilterBox, SortBtnRect, RightTitle, ModeUnfinBtn, ModeFinBtn;
 		RightHeader.VSplitRight(140.0f, &RightTitle, &MapFilterBox);
 		RightTitle.VSplitRight(4.0f, &RightTitle, nullptr);
 		RightTitle.VSplitRight(96.0f, &RightTitle, &SortBtnRect);
 		RightTitle.VSplitRight(6.0f, &RightTitle, nullptr);
+
+		// Mode switcher: Unfinish en comun vs Terminados en comun
+		const float ModeBtnW = std::min(128.0f, RightTitle.w * 0.5f);
+		RightTitle.VSplitLeft(ModeBtnW, &ModeUnfinBtn, &RightTitle);
+		RightTitle.VSplitLeft(ModeBtnW, &ModeFinBtn, &RightTitle);
+
+		static CButtonContainer s_BtnModeUnfin, s_BtnModeFin;
+		const ColorRGBA ActiveUnfinCol = IsKoG ? ColorRGBA(0.86f, 0.44f, 0.12f, 0.90f) : ColorRGBA(0.18f, 0.54f, 0.86f, 0.90f);
+		const ColorRGBA ActiveFinCol = ColorRGBA(0.18f, 0.64f, 0.38f, 0.90f);
+		const ColorRGBA InactiveModeCol = ColorRGBA(0.16f, 0.18f, 0.24f, 0.80f);
+		if(DoColorBtn(&s_BtnModeUnfin, "Unfinish en comun", &ModeUnfinBtn, s_TeamCommonMode == 0 ? ActiveUnfinCol : InactiveModeCol, IGraphics::CORNER_L, 3.0f, 10.0f, s_TeamCommonMode == 0))
+			s_TeamCommonMode = 0;
+		if(DoColorBtn(&s_BtnModeFin, "Terminados en comun", &ModeFinBtn, s_TeamCommonMode == 1 ? ActiveFinCol : InactiveModeCol, IGraphics::CORNER_R, 3.0f, 10.0f, s_TeamCommonMode == 1))
+			s_TeamCommonMode = 1;
 
 		static int s_TeamMapSortMode = 0; // 0 = A-Z, 1 = Puntos desc, 2 = Puntos asc
 		static CButtonContainer s_BtnTeamSort;
@@ -12807,7 +12832,7 @@ void CMenus::RenderSettingsAClientProfiles(CUIRect MainView)
 			for(char *p = aFilterLower; *p; ++p) *p = (char)tolower((unsigned char)*p);
 		}
 
-		const auto &vCommonMaps = Profiles.CommonUnfinishedMaps();
+		const auto &vCommonMaps = (s_TeamCommonMode == 1) ? Profiles.CommonFinishedMaps() : Profiles.CommonUnfinishedMaps();
 		std::vector<size_t> vFilteredIdx;
 		vFilteredIdx.reserve(vCommonMaps.size());
 		for(size_t i = 0; i < vCommonMaps.size(); ++i)
@@ -12926,15 +12951,6 @@ void CMenus::RenderSettingsAClientProfiles(CUIRect MainView)
 			}
 		}
 
-		char aTitleBuf[96];
-		if(s_aSelectedCategory[0] != '\0' || aFilterLower[0] != '\0')
-			str_format(aTitleBuf, sizeof(aTitleBuf), "%s: %zu / %zu", TCLocalize("Mapas en comun"), Shown, Profiles.CommonUnfinishedMaps().size());
-		else
-			str_format(aTitleBuf, sizeof(aTitleBuf), "%s: %zu", TCLocalize("Mapas en comun pendientes"), Profiles.CommonUnfinishedMaps().size());
-		TextRender()->TextColor(1.0f, 0.85f, 0.3f, 1.0f);
-		Ui()->DoLabel(&RightTitle, aTitleBuf, 11.5f, TEXTALIGN_ML);
-		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
-
 		if(Shown == 0)
 		{
 			CUIRect EmptyLabel;
@@ -12943,9 +12959,11 @@ void CMenus::RenderSettingsAClientProfiles(CUIRect MainView)
 			{
 				TextRender()->TextColor(0.6f, 0.6f, 0.6f, 0.8f);
 				if(Profiles.TeamPlayers().empty())
-					Ui()->DoLabel(&EmptyLabel, TCLocalize("Agrega jugadores para calcular mapas pendientes"), 11.0f, TEXTALIGN_MC);
+					Ui()->DoLabel(&EmptyLabel, TCLocalize("Agrega jugadores para comparar mapas del equipo"), 11.0f, TEXTALIGN_MC);
 				else if(!Profiles.TeamComparisonReady())
 					Ui()->DoLabel(&EmptyLabel, TCLocalize("Cargando perfiles de los miembros del equipo..."), 11.0f, TEXTALIGN_MC);
+				else if(s_TeamCommonMode == 1)
+					Ui()->DoLabel(&EmptyLabel, "No se encontraron mapas terminados en comun", 11.0f, TEXTALIGN_MC);
 				else
 					Ui()->DoLabel(&EmptyLabel, TCLocalize("No se encontraron mapas pendientes en comun"), 11.0f, TEXTALIGN_MC);
 				TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);

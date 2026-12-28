@@ -17,6 +17,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <unordered_map>
+#include <unordered_set>
 
 CPlayerProfiles::CPlayerProfiles()
 {
@@ -351,6 +353,10 @@ void CPlayerProfiles::ProcessHttpResponse()
 							if(Finishes == 0)
 							{
 								Profile.m_vUnfinishedMaps.push_back(pMapName);
+							}
+							else if(Finishes > 0)
+							{
+								Profile.m_vFinishedMaps.push_back(pMapName);
 							}
 						}
 					}
@@ -950,6 +956,7 @@ void CPlayerProfiles::ClearTeamPlayers()
 	m_qTeamPendingDDNet.clear();
 	m_qTeamPendingKoG.clear();
 	m_vCommonUnfinishedMaps.clear();
+	m_vCommonFinishedMaps.clear();
 	m_TeamComparisonReady = false;
 	str_copy(m_aTeamStatusMsg, "");
 }
@@ -989,11 +996,12 @@ void CPlayerProfiles::AutoDetectCurrentTeam()
 void CPlayerProfiles::ComputeTeamCommonUnfinished()
 {
 	m_vCommonUnfinishedMaps.clear();
+	m_vCommonFinishedMaps.clear();
 	m_TeamComparisonReady = false;
 
 	if(m_vTeamPlayers.empty())
 	{
-		str_copy(m_aTeamStatusMsg, "Agrega jugadores al equipo para comparar mapas pendientes");
+		str_copy(m_aTeamStatusMsg, "Agrega jugadores al equipo para comparar mapas");
 		return;
 	}
 
@@ -1022,17 +1030,30 @@ void CPlayerProfiles::ComputeTeamCommonUnfinished()
 		return;
 	}
 
-	std::map<std::string, int> MapCounts;
+	std::unordered_map<std::string, int> UnfinCounts;
+	std::unordered_map<std::string, int> FinCounts;
 
 	for(const auto &Name : m_vTeamPlayers)
 	{
-		std::vector<std::string> UnfinList;
+		std::unordered_set<std::string> UniqueUnfin;
+		std::unordered_set<std::string> UniqueFin;
 		if(IsKoG)
 		{
 			CKoGPlayerProfile Prof{};
 			if(GetFromKoGCache(Name.c_str(), Prof))
 			{
-				UnfinList = Prof.m_vUnfinishedMaps;
+				UniqueUnfin.reserve(Prof.m_vUnfinishedMaps.size());
+				for(const auto &MapName : Prof.m_vUnfinishedMaps)
+				{
+					if(!MapName.empty())
+						UniqueUnfin.insert(MapName);
+				}
+				UniqueFin.reserve(Prof.m_vFinishes.size());
+				for(const auto &Fin : Prof.m_vFinishes)
+				{
+					if(Fin.m_aMap[0] != '\0')
+						UniqueFin.emplace(Fin.m_aMap);
+				}
 			}
 		}
 		else
@@ -1040,24 +1061,37 @@ void CPlayerProfiles::ComputeTeamCommonUnfinished()
 			CDDNetPlayerProfile Prof{};
 			if(GetFromCache(Name.c_str(), Prof))
 			{
-				UnfinList = Prof.m_vUnfinishedMaps;
+				UniqueUnfin.reserve(Prof.m_vUnfinishedMaps.size());
+				for(const auto &MapName : Prof.m_vUnfinishedMaps)
+				{
+					if(!MapName.empty())
+						UniqueUnfin.insert(MapName);
+				}
+				UniqueFin.reserve(Prof.m_vFinishedMaps.size());
+				for(const auto &MapName : Prof.m_vFinishedMaps)
+				{
+					if(!MapName.empty())
+						UniqueFin.insert(MapName);
+				}
 			}
 		}
 
-		std::set<std::string> UniqueUnfin(UnfinList.begin(), UnfinList.end());
 		for(const auto &MapName : UniqueUnfin)
-		{
-			MapCounts[MapName]++;
-		}
+			UnfinCounts[MapName]++;
+		for(const auto &MapName : UniqueFin)
+			FinCounts[MapName]++;
 	}
 
 	EnsureKoGMapsMetaLoaded();
 
 	const int TeamSize = (int)m_vTeamPlayers.size();
-	for(const auto &Pair : MapCounts)
-	{
-		if(Pair.second == TeamSize)
+	auto BuildCommonList = [&](const std::unordered_map<std::string, int> &Counts, std::vector<CTeamUnfinishedMap> &OutVec) {
+		OutVec.reserve(Counts.size());
+		for(const auto &Pair : Counts)
 		{
+			if(Pair.second != TeamSize)
+				continue;
+
 			CTeamUnfinishedMap M{};
 			str_copy(M.m_aMap, Pair.first.c_str());
 
@@ -1090,14 +1124,17 @@ void CPlayerProfiles::ComputeTeamCommonUnfinished()
 				}
 			}
 
-			m_vCommonUnfinishedMaps.push_back(M);
+			OutVec.push_back(M);
 		}
-	}
 
-	std::sort(m_vCommonUnfinishedMaps.begin(), m_vCommonUnfinishedMaps.end(),
-		[](const CTeamUnfinishedMap &a, const CTeamUnfinishedMap &b) {
-			return str_comp_nocase(a.m_aMap, b.m_aMap) < 0;
-		});
+		std::sort(OutVec.begin(), OutVec.end(),
+			[](const CTeamUnfinishedMap &a, const CTeamUnfinishedMap &b) {
+				return str_comp_nocase(a.m_aMap, b.m_aMap) < 0;
+			});
+	};
+
+	BuildCommonList(UnfinCounts, m_vCommonUnfinishedMaps);
+	BuildCommonList(FinCounts, m_vCommonFinishedMaps);
 
 	m_TeamComparisonReady = true;
 	str_format(m_aTeamStatusMsg, sizeof(m_aTeamStatusMsg), "%zu mapas incompletos en comun para el equipo", m_vCommonUnfinishedMaps.size());

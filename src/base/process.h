@@ -56,6 +56,19 @@ enum class EShellExecuteWindowState
 PROCESS process_execute(const char *file, EShellExecuteWindowState window_state, const char **arguments = nullptr, size_t num_arguments = 0);
 
 /**
+ * Restarts an executable directly with its own directory as working directory.
+ * On Windows, uses CreateProcessW with transient AV/sharing-lock retries instead
+ * of ShellExecuteExW (which can fail after COM/SDL shutdown).
+ *
+ * @ingroup Process
+ *
+ * @param file Absolute or relative path to the executable to launch.
+ *
+ * @return `true` if the new process was started, `false` otherwise.
+ */
+bool process_restart_executable(const char *file);
+
+/**
  * Sends kill signal to a process.
  *
  * @ingroup Process

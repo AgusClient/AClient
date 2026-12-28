@@ -20,6 +20,7 @@
 
 #include <cfenv> // fesetenv
 #include <cstring> // std::wstring
+#include <vector>
 #else
 #error NOT IMPLEMENTED
 #endif
@@ -92,6 +93,92 @@ PROCESS process_execute(const char *file, EShellExecuteWindowState window_state,
 	}
 	free(argv);
 	return pid;
+#endif
+}
+
+bool process_restart_executable(const char *file)
+{
+	if(!file || file[0] == '\0')
+		return false;
+#if defined(CONF_FAMILY_WINDOWS)
+	std::wstring wide_file = windows_utf8_to_wide(file);
+	for(wchar_t &ch : wide_file)
+	{
+		if(ch == L'/')
+			ch = L'\\';
+	}
+
+	std::wstring wide_dir;
+	const size_t last_sep = wide_file.find_last_of(L'\\');
+	if(last_sep != std::wstring::npos && last_sep > 0)
+	{
+		wide_dir = wide_file.substr(0, last_sep);
+		if(wide_dir.size() == 2 && wide_dir[1] == L':')
+			wide_dir.push_back(L'\\');
+	}
+
+	std::wstring cmd_line = L"\"" + wide_file + L"\"";
+	std::vector<wchar_t> cmd_buf(cmd_line.begin(), cmd_line.end());
+	cmd_buf.push_back(L'\0');
+
+	STARTUPINFOW si;
+	mem_zero(&si, sizeof(si));
+	si.cb = sizeof(si);
+	si.dwFlags = STARTF_USESHOWWINDOW;
+	si.wShowWindow = SW_SHOWNORMAL;
+
+	// Retry briefly in case Windows Defender / AV is scanning the freshly replaced .exe
+	for(int attempt = 0; attempt < 12; ++attempt)
+	{
+		PROCESS_INFORMATION pi;
+		mem_zero(&pi, sizeof(pi));
+		if(CreateProcessW(
+			   wide_file.c_str(),
+			   cmd_buf.data(),
+			   nullptr,
+			   nullptr,
+			   FALSE,
+			   0,
+			   nullptr,
+			   wide_dir.empty() ? nullptr : wide_dir.c_str(),
+			   &si,
+			   &pi))
+		{
+			CloseHandle(pi.hThread);
+			CloseHandle(pi.hProcess);
+			return true;
+		}
+
+		const DWORD err = GetLastError();
+		const bool transient = (err == ERROR_SHARING_VIOLATION || err == ERROR_LOCK_VIOLATION || err == ERROR_ACCESS_DENIED || err == ERROR_FILE_NOT_FOUND);
+		if(!transient)
+			break;
+		Sleep(250);
+	}
+
+	// Fallback to ShellExecuteExW (e.g. if elevation is required) with explicit working directory
+	SHELLEXECUTEINFOW info;
+	mem_zero(&info, sizeof(info));
+	info.cbSize = sizeof(info);
+	info.lpVerb = L"open";
+	info.lpFile = wide_file.c_str();
+	info.lpDirectory = wide_dir.empty() ? nullptr : wide_dir.c_str();
+	info.nShow = SW_SHOWNORMAL;
+	info.fMask = SEE_MASK_NOCLOSEPROCESS;
+	fenv_t floating_point_environment;
+	int fegetenv_result = fegetenv(&floating_point_environment);
+	const BOOL ok = ShellExecuteExW(&info);
+	if(fegetenv_result == 0)
+		fesetenv(&floating_point_environment);
+	if(ok)
+	{
+		if(info.hProcess != nullptr)
+			CloseHandle(info.hProcess);
+		return true;
+	}
+	return false;
+#else
+	return process_execute(file, EShellExecuteWindowState::FOREGROUND) != INVALID_PROCESS;
 #endif
 }
 

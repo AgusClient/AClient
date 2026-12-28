@@ -5435,7 +5435,10 @@ int main(int argc, const char **argv)
 	char aRestartBinaryPath[IO_MAX_PATH_LENGTH];
 	if(Restarting)
 	{
-		pStorage->GetBinaryPath(PLAT_CLIENT_EXEC, aRestartBinaryPath, sizeof(aRestartBinaryPath));
+		aRestartBinaryPath[0] = '\0';
+		pStorage->GetBinaryPathAbsolute(PLAT_CLIENT_EXEC, aRestartBinaryPath, sizeof(aRestartBinaryPath));
+		if(!aRestartBinaryPath[0])
+			pStorage->GetBinaryPath(PLAT_CLIENT_EXEC, aRestartBinaryPath, sizeof(aRestartBinaryPath));
 	}
 #endif
 
@@ -5453,7 +5456,7 @@ int main(int argc, const char **argv)
 #if defined(CONF_PLATFORM_ANDROID)
 		RestartAndroidApp();
 #else
-		process_execute(aRestartBinaryPath, EShellExecuteWindowState::FOREGROUND);
+		process_restart_executable(aRestartBinaryPath);
 #endif
 	}
 

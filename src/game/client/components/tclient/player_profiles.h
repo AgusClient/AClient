@@ -53,6 +53,7 @@ struct CDDNetPlayerProfile
 	std::vector<CDDNetCategoryStats> m_vCategories;
 	std::vector<CDDNetFinish> m_vLastFinishes;
 	std::vector<std::string> m_vUnfinishedMaps;
+	std::vector<std::string> m_vFinishedMaps;
 
 	int64_t m_CachedTime;
 	bool m_Valid;
@@ -228,6 +229,7 @@ public:
 
 	const std::vector<std::string> &TeamPlayers() const { return m_vTeamPlayers; }
 	const std::vector<CTeamUnfinishedMap> &CommonUnfinishedMaps() const { return m_vCommonUnfinishedMaps; }
+	const std::vector<CTeamUnfinishedMap> &CommonFinishedMaps() const { return m_vCommonFinishedMaps; }
 	const char *TeamStatusMsg() const { return m_aTeamStatusMsg; }
 	bool TeamComparisonReady() const { return m_TeamComparisonReady; }
 
@@ -237,6 +239,7 @@ private:
 	std::shared_ptr<IHttpRequest> m_pKoGMapsHttpRequest = nullptr;
 	std::vector<std::string> m_vTeamPlayers;
 	std::vector<CTeamUnfinishedMap> m_vCommonUnfinishedMaps;
+	std::vector<CTeamUnfinishedMap> m_vCommonFinishedMaps;
 	std::deque<std::string> m_qTeamPendingDDNet;
 	std::deque<std::string> m_qTeamPendingKoG;
 	bool m_TeamComparisonReady = false;
