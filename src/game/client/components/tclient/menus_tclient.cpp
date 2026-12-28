@@ -451,6 +451,9 @@ void CMenus::RenderSettingsTClientSettings(CUIRect MainView)
 	ScrollParams.m_ScrollUnit = 60.0f;
 	ScrollParams.m_ForceShowScrollbar = true;
 	ScrollParams.m_ScrollbarMargin = 5.0f;
+	const float LeftScrollPad = std::min(20.0f, MainView.x);
+	MainView.x -= LeftScrollPad;
+	MainView.w += LeftScrollPad;
 	s_ScrollRegion.Begin(&MainView, &ScrollParams);
 
 	static std::vector<CUIRect> s_SectionBoxes;
@@ -458,7 +461,7 @@ void CMenus::RenderSettingsTClientSettings(CUIRect MainView)
 	static float s_PrevScrollOffset = 0.0f;
 
 	MainView.VSplitRight(5.0f, &MainView, nullptr); // Padding for scrollbar
-	MainView.VSplitLeft(5.0f, nullptr, &MainView); // Padding for scrollbar
+	MainView.VSplitLeft(5.0f + LeftScrollPad, nullptr, &MainView); // Restore visual left margin
 
 	MainView.VSplitMid(&LeftView, &RightView, MarginBetweenViews);
 	LeftView.VSplitLeft(MarginSmall, nullptr, &LeftView);
@@ -4013,6 +4016,9 @@ void CMenus::RenderSettingsAClientAppearance(CUIRect MainView)
 	ScrollParams.m_ScrollUnit = 60.0f;
 	ScrollParams.m_ForceShowScrollbar = true;
 	ScrollParams.m_ScrollbarMargin = 5.0f;
+	const float LeftScrollPad = std::min(20.0f, MainView.x);
+	MainView.x -= LeftScrollPad;
+	MainView.w += LeftScrollPad;
 	s_ScrollRegionApp.Begin(&MainView, &ScrollParams);
 
 	static std::vector<CUIRect> s_SectionBoxesApp;
@@ -4020,7 +4026,7 @@ void CMenus::RenderSettingsAClientAppearance(CUIRect MainView)
 	static float s_PrevScrollOffsetApp = 0.0f;
 
 	MainView.VSplitRight(5.0f, &MainView, nullptr);
-	MainView.VSplitLeft(5.0f, nullptr, &MainView);
+	MainView.VSplitLeft(5.0f + LeftScrollPad, nullptr, &MainView);
 
 	MainView.VSplitMid(&LeftView, &RightView, MarginBetweenViews);
 	LeftView.VSplitLeft(MarginSmall, nullptr, &LeftView);
@@ -7458,6 +7464,9 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 	ScrollParams.m_ScrollUnit = 60.0f;
 	ScrollParams.m_ForceShowScrollbar = true;
 	ScrollParams.m_ScrollbarMargin = 5.0f;
+	const float LeftScrollPad = std::min(20.0f, MainView.x);
+	MainView.x -= LeftScrollPad;
+	MainView.w += LeftScrollPad;
 	s_ScrollRegionAc.Begin(&MainView, &ScrollParams);
 
 	static std::vector<CUIRect> s_SectionBoxesAc;
@@ -7465,7 +7474,7 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 	static float s_PrevScrollOffsetAc = 0.0f;
 
 	MainView.VSplitRight(5.0f, &MainView, nullptr);
-	MainView.VSplitLeft(5.0f, nullptr, &MainView);
+	MainView.VSplitLeft(5.0f + LeftScrollPad, nullptr, &MainView);
 
 	const bool VisualTab = (m_CurAClientTab == ACLIENT_TAB_HUD);
 	static bool s_ReorderBlocksMode = false;
@@ -10173,52 +10182,151 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 	Ui()->DoLabel(&Label, pSecNote, 11.0f, TEXTALIGN_ML);
 	TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 
-	static int s_LoginMatchType = CAClientLocalLogins::MATCH_COMMUNITY;
+	static int s_LoginSelectedCat = 0; // 0 = Personalizado / Otro servidor, >0 = Comunidad DDNet
+	static int s_LoginMatchType = CAClientLocalLogins::MATCH_ADDRESS;
 	static int s_LoginAutoSend = 1;
 	static bool s_ShowLoginSecret = false;
 	static CLineInputBuffered<128> s_LoginPatternInput;
 	static CLineInputBuffered<64> s_LoginLabelInput;
 	static CLineInputBuffered<128> s_LoginSecretInput;
 	static char s_aLoginStatus[128] = {};
+	static CUi::SDropDownState s_LoginCatDropDownState;
+	static CScrollRegion s_LoginCatDropDownScrollRegion;
+	s_LoginCatDropDownState.m_SelectionPopupContext.m_pScrollRegion = &s_LoginCatDropDownScrollRegion;
+	static size_t s_CachedCommunitiesCount = static_cast<size_t>(-1);
+	static std::vector<std::string> s_vLoginCatIds;
+	static std::vector<std::string> s_vLoginCatNames;
+	static std::vector<const char *> s_vpLoginCatLabels;
 
-	// Quick presets
+	// Build/refresh cached DDNet community dropdown only when community list size changes (O(1) steady-state)
+	const auto &vCommunities = ServerBrowser()->Communities();
+	if(s_CachedCommunitiesCount != vCommunities.size() || s_vpLoginCatLabels.empty())
+	{
+		std::string PrevSelectedId;
+		if(s_LoginSelectedCat > 0 && static_cast<size_t>(s_LoginSelectedCat) < s_vLoginCatIds.size())
+			PrevSelectedId = s_vLoginCatIds[s_LoginSelectedCat];
+
+		s_CachedCommunitiesCount = vCommunities.size();
+		s_vLoginCatIds.clear();
+		s_vLoginCatNames.clear();
+		s_vpLoginCatLabels.clear();
+
+		s_vLoginCatIds.emplace_back("");
+		s_vLoginCatNames.emplace_back("+ Personalizado / Otro servidor");
+
+		bool AddedAnyCommunity = false;
+		for(const CCommunity &Comm : vCommunities)
+		{
+			if(Comm.Id()[0] == '\0' || str_comp_nocase(Comm.Id(), IServerBrowser::COMMUNITY_NONE) == 0)
+				continue;
+			s_vLoginCatIds.emplace_back(Comm.Id());
+			s_vLoginCatNames.emplace_back(Comm.Name()[0] != '\0' ? Comm.Name() : Comm.Id());
+			AddedAnyCommunity = true;
+		}
+
+		// Fallback presets if DDNet community list has not loaded yet
+		if(!AddedAnyCommunity)
+		{
+			struct SFallbackCommunity
+			{
+				const char *m_pId;
+				const char *m_pName;
+			};
+			static constexpr SFallbackCommunity s_aFallback[] = {
+				{"ddnet", "DDNet"},
+				{"kog", "KoG"},
+				{"fng", "FNG"},
+				{"ego", "EGO"},
+			};
+			for(const auto &Item : s_aFallback)
+			{
+				s_vLoginCatIds.emplace_back(Item.m_pId);
+				s_vLoginCatNames.emplace_back(Item.m_pName);
+			}
+		}
+
+		s_vpLoginCatLabels.reserve(s_vLoginCatNames.size());
+		for(const std::string &Name : s_vLoginCatNames)
+			s_vpLoginCatLabels.push_back(Name.c_str());
+
+		s_LoginSelectedCat = 0;
+		if(!PrevSelectedId.empty())
+		{
+			for(size_t ci = 1; ci < s_vLoginCatIds.size(); ++ci)
+			{
+				if(str_comp_nocase(s_vLoginCatIds[ci].c_str(), PrevSelectedId.c_str()) == 0)
+				{
+					s_LoginSelectedCat = static_cast<int>(ci);
+					break;
+				}
+			}
+		}
+	}
+
+	// Category dropdown (DDNet communities + Custom server) + Current server autofill button
 	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
-	CUIRect PresetRow, PresetKog, PresetEgo, PresetCur;
-	Column.HSplitTop(LineSize, &PresetRow, &Column);
-	PresetRow.VSplitLeft(58.0f, &PresetKog, &PresetRow);
-	PresetRow.VSplitLeft(MarginExtraSmall, nullptr, &PresetRow);
-	PresetRow.VSplitLeft(58.0f, &PresetEgo, &PresetRow);
-	PresetRow.VSplitLeft(MarginExtraSmall, nullptr, &PresetRow);
-	PresetCur = PresetRow;
+	CUIRect CatRow, CatLabel, CatDrop, CurSrvBtn;
+	Column.HSplitTop(LineSize, &CatRow, &Column);
+	CatRow.VSplitLeft(96.0f, &CatLabel, &CatRow);
+	CatRow.VSplitRight(110.0f, &CatDrop, &CurSrvBtn);
+	CatDrop.VSplitRight(MarginExtraSmall, &CatDrop, nullptr);
+	Ui()->DoLabel(&CatLabel, "Categoria:", 12.0f, TEXTALIGN_ML);
 
-	static CButtonContainer s_BtnPresetKog, s_BtnPresetEgo, s_BtnPresetCur;
-	if(DoButton_Menu(&s_BtnPresetKog, "KoG", 0, &PresetKog))
+	const int NewCat = Ui()->DoDropDown(&CatDrop, s_LoginSelectedCat, s_vpLoginCatLabels.data(), s_vpLoginCatLabels.size(), s_LoginCatDropDownState);
+	if(NewCat != s_LoginSelectedCat && NewCat >= 0 && static_cast<size_t>(NewCat) < s_vLoginCatIds.size())
 	{
-		s_LoginMatchType = CAClientLocalLogins::MATCH_COMMUNITY;
-		s_LoginPatternInput.Set("kog");
-		s_LoginLabelInput.Set("KoG");
+		s_LoginSelectedCat = NewCat;
+		if(s_LoginSelectedCat > 0)
+		{
+			s_LoginMatchType = CAClientLocalLogins::MATCH_COMMUNITY;
+			s_LoginPatternInput.Set(s_vLoginCatIds[s_LoginSelectedCat].c_str());
+			s_LoginLabelInput.Set(s_vLoginCatNames[s_LoginSelectedCat].c_str());
+		}
+		else if(s_LoginMatchType == CAClientLocalLogins::MATCH_COMMUNITY)
+		{
+			s_LoginMatchType = CAClientLocalLogins::MATCH_ADDRESS;
+			s_LoginPatternInput.Clear();
+			s_LoginLabelInput.Clear();
+		}
 		s_aLoginStatus[0] = '\0';
 	}
-	if(DoButton_Menu(&s_BtnPresetEgo, "EGO", 0, &PresetEgo))
-	{
-		s_LoginMatchType = CAClientLocalLogins::MATCH_COMMUNITY;
-		s_LoginPatternInput.Set("ego");
-		s_LoginLabelInput.Set("EGO");
-		s_aLoginStatus[0] = '\0';
-	}
-	if(DoButton_Menu(&s_BtnPresetCur, "Servidor actual", 0, &PresetCur))
+
+	static CButtonContainer s_BtnPresetCur;
+	if(DoButton_Menu(&s_BtnPresetCur, "Servidor actual", 0, &CurSrvBtn))
 	{
 		if(Client()->State() == IClient::STATE_ONLINE)
 		{
 			const CServerInfo &SInfo = Client()->ServerInfo();
-			if(SInfo.m_aCommunityId[0] != '\0')
+			const bool HasOfficialComm = SInfo.m_aCommunityId[0] != '\0' && str_comp_nocase(SInfo.m_aCommunityId, IServerBrowser::COMMUNITY_NONE) != 0;
+			int FoundCat = 0;
+			if(HasOfficialComm)
 			{
+				for(size_t ci = 1; ci < s_vLoginCatIds.size(); ++ci)
+				{
+					if(str_comp_nocase(s_vLoginCatIds[ci].c_str(), SInfo.m_aCommunityId) == 0)
+					{
+						FoundCat = static_cast<int>(ci);
+						break;
+					}
+				}
+			}
+			if(FoundCat > 0)
+			{
+				s_LoginSelectedCat = FoundCat;
+				s_LoginMatchType = CAClientLocalLogins::MATCH_COMMUNITY;
+				s_LoginPatternInput.Set(s_vLoginCatIds[FoundCat].c_str());
+				s_LoginLabelInput.Set(s_vLoginCatNames[FoundCat].c_str());
+			}
+			else if(HasOfficialComm)
+			{
+				s_LoginSelectedCat = 0;
 				s_LoginMatchType = CAClientLocalLogins::MATCH_COMMUNITY;
 				s_LoginPatternInput.Set(SInfo.m_aCommunityId);
 				s_LoginLabelInput.Set(SInfo.m_aCommunityId);
 			}
 			else
 			{
+				s_LoginSelectedCat = 0;
 				s_LoginMatchType = CAClientLocalLogins::MATCH_ADDRESS;
 				s_LoginPatternInput.Set(Client()->ConnectAddressString());
 				s_LoginLabelInput.Set(SInfo.m_aName[0] != '\0' ? SInfo.m_aName : Client()->ConnectAddressString());
@@ -10231,42 +10339,54 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		}
 	}
 
-	// Match type selector
-	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
-	CUIRect TypeRow, TypeBtn0, TypeBtn1, TypeBtn2;
-	Column.HSplitTop(LineSize, &TypeRow, &Column);
-	const float TypeW = (TypeRow.w - MarginExtraSmall * 2.0f) / 3.0f;
-	TypeRow.VSplitLeft(TypeW, &TypeBtn0, &TypeRow);
-	TypeRow.VSplitLeft(MarginExtraSmall, nullptr, &TypeRow);
-	TypeRow.VSplitLeft(TypeW, &TypeBtn1, &TypeRow);
-	TypeRow.VSplitLeft(MarginExtraSmall, nullptr, &TypeRow);
-	TypeBtn2 = TypeRow;
+	// Custom server fields only shown when "+ Personalizado / Otro servidor" is selected
+	if(s_LoginSelectedCat == 0)
+	{
+		Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+		CUIRect TypeRow, TypeBtn0, TypeBtn1, TypeBtn2, TypeBtn3;
+		Column.HSplitTop(LineSize, &TypeRow, &Column);
+		const float TypeW = (TypeRow.w - MarginExtraSmall * 3.0f) / 4.0f;
+		TypeRow.VSplitLeft(TypeW, &TypeBtn0, &TypeRow);
+		TypeRow.VSplitLeft(MarginExtraSmall, nullptr, &TypeRow);
+		TypeRow.VSplitLeft(TypeW, &TypeBtn1, &TypeRow);
+		TypeRow.VSplitLeft(MarginExtraSmall, nullptr, &TypeRow);
+		TypeRow.VSplitLeft(TypeW, &TypeBtn2, &TypeRow);
+		TypeRow.VSplitLeft(MarginExtraSmall, nullptr, &TypeRow);
+		TypeBtn3 = TypeRow;
 
-	static CButtonContainer s_BtnTypeComm, s_BtnTypeAddr, s_BtnTypeName;
-	if(DoButton_Menu(&s_BtnTypeComm, "Comunidad", s_LoginMatchType == CAClientLocalLogins::MATCH_COMMUNITY ? 1 : 0, &TypeBtn0))
-		s_LoginMatchType = CAClientLocalLogins::MATCH_COMMUNITY;
-	if(DoButton_Menu(&s_BtnTypeAddr, "IP:Puerto", s_LoginMatchType == CAClientLocalLogins::MATCH_ADDRESS ? 1 : 0, &TypeBtn1))
-		s_LoginMatchType = CAClientLocalLogins::MATCH_ADDRESS;
-	if(DoButton_Menu(&s_BtnTypeName, "Nombre", s_LoginMatchType == CAClientLocalLogins::MATCH_NAME ? 1 : 0, &TypeBtn2))
-		s_LoginMatchType = CAClientLocalLogins::MATCH_NAME;
+		static CButtonContainer s_BtnTypeAddr, s_BtnTypeName, s_BtnTypeGame, s_BtnTypeComm;
+		if(DoButton_Menu(&s_BtnTypeAddr, "IP:Puerto", s_LoginMatchType == CAClientLocalLogins::MATCH_ADDRESS ? 1 : 0, &TypeBtn0))
+			s_LoginMatchType = CAClientLocalLogins::MATCH_ADDRESS;
+		if(DoButton_Menu(&s_BtnTypeName, "Nombre", s_LoginMatchType == CAClientLocalLogins::MATCH_NAME ? 1 : 0, &TypeBtn1))
+			s_LoginMatchType = CAClientLocalLogins::MATCH_NAME;
+		if(DoButton_Menu(&s_BtnTypeGame, "Gametype", s_LoginMatchType == CAClientLocalLogins::MATCH_GAMETYPE ? 1 : 0, &TypeBtn2))
+			s_LoginMatchType = CAClientLocalLogins::MATCH_GAMETYPE;
+		if(DoButton_Menu(&s_BtnTypeComm, "Comunidad", s_LoginMatchType == CAClientLocalLogins::MATCH_COMMUNITY ? 1 : 0, &TypeBtn3))
+			s_LoginMatchType = CAClientLocalLogins::MATCH_COMMUNITY;
 
-	// Pattern
-	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
-	CUIRect PatLabel, PatBox;
-	Column.HSplitTop(LineSize, &PatBox, &Column);
-	PatBox.VSplitLeft(96.0f, &PatLabel, &PatBox);
-	Ui()->DoLabel(&PatLabel, "Patron:", 12.0f, TEXTALIGN_ML);
-	s_LoginPatternInput.SetEmptyText("kog / ego / ip:puerto / nombre");
-	Ui()->DoEditBox(&s_LoginPatternInput, &PatBox, EditBoxFontSize);
+		Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+		CUIRect PatLabel, PatBox;
+		Column.HSplitTop(LineSize, &PatBox, &Column);
+		PatBox.VSplitLeft(96.0f, &PatLabel, &PatBox);
+		Ui()->DoLabel(&PatLabel, "Patron:", 12.0f, TEXTALIGN_ML);
+		const char *pPatHint = "ip:puerto";
+		if(s_LoginMatchType == CAClientLocalLogins::MATCH_NAME)
+			pPatHint = "Texto en el nombre del server";
+		else if(s_LoginMatchType == CAClientLocalLogins::MATCH_GAMETYPE)
+			pPatHint = "DDraceNetwork / FNG2 / Gores";
+		else if(s_LoginMatchType == CAClientLocalLogins::MATCH_COMMUNITY)
+			pPatHint = "ID de comunidad (ej. ego)";
+		s_LoginPatternInput.SetEmptyText(pPatHint);
+		Ui()->DoEditBox(&s_LoginPatternInput, &PatBox, EditBoxFontSize);
 
-	// Label
-	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
-	CUIRect LblLabel, LblBox;
-	Column.HSplitTop(LineSize, &LblBox, &Column);
-	LblBox.VSplitLeft(96.0f, &LblLabel, &LblBox);
-	Ui()->DoLabel(&LblLabel, "Etiqueta:", 12.0f, TEXTALIGN_ML);
-	s_LoginLabelInput.SetEmptyText("Opcional (ej. KoG)");
-	Ui()->DoEditBox(&s_LoginLabelInput, &LblBox, EditBoxFontSize);
+		Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+		CUIRect LblLabel, LblBox;
+		Column.HSplitTop(LineSize, &LblBox, &Column);
+		LblBox.VSplitLeft(96.0f, &LblLabel, &LblBox);
+		Ui()->DoLabel(&LblLabel, "Etiqueta:", 12.0f, TEXTALIGN_ML);
+		s_LoginLabelInput.SetEmptyText("Nombre visible (ej. Mi Server)");
+		Ui()->DoEditBox(&s_LoginLabelInput, &LblBox, EditBoxFontSize);
+	}
 
 	// Secret password (masked with SetHidden)
 	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
@@ -10326,9 +10446,37 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 
-	// Saved entries list
+	// Saved entries header + Reveal passwords & Open folder buttons
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
+	static bool s_RevealSavedSecrets = false;
 	const auto &vLogins = GameClient()->m_AClientLocalLogins.GetEntries();
+	{
+		CUIRect ListHdr, RevealBtn, OpenDirBtn;
+		Column.HSplitTop(LineSize, &ListHdr, &Column);
+		ListHdr.VSplitRight(96.0f, &ListHdr, &OpenDirBtn);
+		ListHdr.VSplitRight(MarginSmall, &ListHdr, nullptr);
+		ListHdr.VSplitRight(96.0f, &ListHdr, &RevealBtn);
+		ListHdr.VSplitRight(MarginSmall, &ListHdr, nullptr);
+
+		char aListTitle[64];
+		str_format(aListTitle, sizeof(aListTitle), "Claves guardadas (%d)", static_cast<int>(vLogins.size()));
+		TextRender()->TextColor(0.85f, 0.90f, 1.0f, 0.95f);
+		Ui()->DoLabel(&ListHdr, aListTitle, 12.0f, TEXTALIGN_ML);
+		TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+
+		static CButtonContainer s_BtnRevealSaved, s_BtnOpenLoginsDir;
+		if(DoButton_Menu(&s_BtnRevealSaved, s_RevealSavedSecrets ? "Ocultar claves" : "Ver claves", s_RevealSavedSecrets ? 1 : 0, &RevealBtn))
+			s_RevealSavedSecrets = !s_RevealSavedSecrets;
+		if(DoButton_Menu(&s_BtnOpenLoginsDir, "Abrir carpeta", 0, &OpenDirBtn))
+		{
+			char aDirBuf[IO_MAX_PATH_LENGTH];
+			Storage()->GetCompletePath(IStorage::TYPE_SAVE, "", aDirBuf, sizeof(aDirBuf));
+			Client()->ViewFile(aDirBuf);
+		}
+		GameClient()->m_Tooltips.DoToolTip(&s_BtnOpenLoginsDir, &OpenDirBtn, "Abre la carpeta local donde se guarda ac_server_logins.dat (cifrado DPAPI)");
+	}
+
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	if(vLogins.empty())
 	{
 		Column.HSplitTop(15.0f, &Label, &Column);
@@ -10348,12 +10496,12 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 			const auto &Entry = vLogins[li];
 			CUIRect Row, InfoRect, AutoBtn, SendBtn, DelBtn;
 			Column.HSplitTop(20.0f, &Row, &Column);
-			Row.VSplitRight(52.0f, &Row, &DelBtn);
-			Row.VSplitRight(MarginExtraSmall, &Row, nullptr);
+			Row.VSplitRight(54.0f, &Row, &DelBtn);
+			Row.VSplitRight(MarginSmall, &Row, nullptr);
 			Row.VSplitRight(48.0f, &Row, &SendBtn);
-			Row.VSplitRight(MarginExtraSmall, &Row, nullptr);
-			Row.VSplitRight(54.0f, &InfoRect, &AutoBtn);
-			InfoRect.VSplitRight(MarginExtraSmall, &InfoRect, nullptr);
+			Row.VSplitRight(MarginSmall, &Row, nullptr);
+			Row.VSplitRight(56.0f, &InfoRect, &AutoBtn);
+			InfoRect.VSplitRight(MarginSmall, &InfoRect, nullptr);
 
 			char aEntryText[160];
 			str_format(aEntryText, sizeof(aEntryText), "%s [%s: %s]",
@@ -10371,11 +10519,23 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 				GameClient()->m_AClientLocalLogins.RemoveEntry(li);
 				break;
 			}
-			Column.HSplitTop(2.0f, nullptr, &Column);
+			if(s_RevealSavedSecrets)
+			{
+				Column.HSplitTop(2.0f, nullptr, &Column);
+				CUIRect SecretRow;
+				Column.HSplitTop(14.0f, &SecretRow, &Column);
+				SecretRow.VSplitLeft(10.0f, nullptr, &SecretRow);
+				char aSecretLine[160];
+				str_format(aSecretLine, sizeof(aSecretLine), "Clave: %s", Entry.m_aSecret);
+				TextRender()->TextColor(0.95f, 0.85f, 0.45f, 0.95f);
+				Ui()->DoLabel(&SecretRow, aSecretLine, 10.5f, TEXTALIGN_ML);
+				TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+			}
+			Column.HSplitTop(MarginSmall, nullptr, &Column);
 		}
 	}
 
-	Column.HSplitTop(MarginExtraSmall, nullptr, &Column);
+	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	Column.HSplitTop(14.0f, &Label, &Column);
 	TextRender()->TextColor(0.65f, 0.70f, 0.75f, 0.85f);
 	Ui()->DoLabel(&Label, "Bind/F1 manual: ac_login (no expone la clave en consola)", 10.5f, TEXTALIGN_ML);
@@ -11488,6 +11648,9 @@ void CMenus::RenderSettingsAClientMod(CUIRect MainView)
 	ScrollParams.m_ScrollUnit = 60.0f;
 	ScrollParams.m_ForceShowScrollbar = true;
 	ScrollParams.m_ScrollbarMargin = 5.0f;
+	const float LeftScrollPad = std::min(20.0f, MainView.x);
+	MainView.x -= LeftScrollPad;
+	MainView.w += LeftScrollPad;
 	s_ScrollRegionMod.Begin(&MainView, &ScrollParams);
 
 	static std::vector<CUIRect> s_SectionBoxesMod;
@@ -11495,7 +11658,7 @@ void CMenus::RenderSettingsAClientMod(CUIRect MainView)
 	static float s_PrevScrollOffsetMod = 0.0f;
 
 	MainView.VSplitRight(5.0f, &MainView, nullptr);
-	MainView.VSplitLeft(5.0f, nullptr, &MainView);
+	MainView.VSplitLeft(5.0f + LeftScrollPad, nullptr, &MainView);
 
 	MainView.VSplitMid(&LeftView, &RightView, MarginBetweenViews);
 	LeftView.VSplitLeft(MarginSmall, nullptr, &LeftView);

@@ -16,6 +16,7 @@ public:
 		MATCH_COMMUNITY = 0,
 		MATCH_ADDRESS = 1,
 		MATCH_NAME = 2,
+		MATCH_GAMETYPE = 3,
 		MATCH_COUNT
 	};
 

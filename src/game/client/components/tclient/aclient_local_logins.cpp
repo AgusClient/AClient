@@ -171,6 +171,8 @@ const char *CAClientLocalLogins::GetMatchTypeLabel(EMatchType Type)
 		return "IP:Puerto";
 	case MATCH_NAME:
 		return "Nombre";
+	case MATCH_GAMETYPE:
+		return "Gametype";
 	default:
 		return "Comunidad";
 	}
@@ -386,10 +388,7 @@ bool CAClientLocalLogins::Load()
 						str_copy(Entry.m_aLabel, Entry.m_aPattern, sizeof(Entry.m_aLabel));
 					m_vEntries.push_back(Entry);
 				}
-				else
-				{
-					WipeMemory(Entry.m_aSecret, sizeof(Entry.m_aSecret));
-				}
+				WipeMemory(Entry.m_aSecret, sizeof(Entry.m_aSecret));
 			}
 		}
 
@@ -460,14 +459,20 @@ bool CAClientLocalLogins::AddOrUpdateEntry(EMatchType Type, const char *pPattern
 		str_copy(aCleanLabel, aCleanPattern, sizeof(aCleanLabel));
 
 	bool Updated = false;
-	for(SEntry &Entry : m_vEntries)
+	for(size_t i = 0; i < m_vEntries.size(); ++i)
 	{
+		SEntry &Entry = m_vEntries[i];
 		if(Entry.m_Type == Type && EqualsNoCase(Entry.m_aPattern, aCleanPattern))
 		{
 			str_copy(Entry.m_aLabel, aCleanLabel, sizeof(Entry.m_aLabel));
 			WipeMemory(Entry.m_aSecret, sizeof(Entry.m_aSecret));
 			str_copy(Entry.m_aSecret, aCleanSecret, sizeof(Entry.m_aSecret));
 			Entry.m_AutoSend = AutoSend;
+			if(!AutoSend && m_PendingEntryIndex == static_cast<int>(i))
+			{
+				m_PendingEntryIndex = -1;
+				m_PendingSendTime = 0;
+			}
 			Updated = true;
 			break;
 		}
@@ -532,6 +537,7 @@ int CAClientLocalLogins::FindBestMatchingEntryIndex() const
 	const char *pAddr = Client()->ConnectAddressString();
 	const char *pCommunity = Info.m_aCommunityId;
 	const char *pName = Info.m_aName;
+	const char *pGameType = Info.m_aGameType;
 
 	int BestIdx = -1;
 	int BestScore = 0;
@@ -554,14 +560,19 @@ int CAClientLocalLogins::FindBestMatchingEntryIndex() const
 				const size_t PatLen = str_length(Entry.m_aPattern);
 				const char Next = pAddr[PatLen];
 				// Prevent partial octet leaks (e.g. 1.2.3.4 must not match 1.2.3.45:8303)
-				if(Next == '\0' || Next == ':' || Next == '.')
+				if(Entry.m_aPattern[PatLen - 1] == '.' || Next == '\0' || Next == ':' || Next == '.')
 					Score = 300; // IP prefix match
 			}
 		}
-		else if(Entry.m_Type == MATCH_COMMUNITY && pCommunity && pCommunity[0] != '\0')
+		else if(Entry.m_Type == MATCH_COMMUNITY && pCommunity && pCommunity[0] != '\0' && !EqualsNoCase(pCommunity, IServerBrowser::COMMUNITY_NONE))
 		{
 			if(EqualsNoCase(pCommunity, Entry.m_aPattern))
 				Score = 200;
+		}
+		else if(Entry.m_Type == MATCH_GAMETYPE && pGameType && pGameType[0] != '\0')
+		{
+			if(EqualsNoCase(pGameType, Entry.m_aPattern))
+				Score = 150;
 		}
 		else if(Entry.m_Type == MATCH_NAME && pName && pName[0] != '\0')
 		{
@@ -590,7 +601,7 @@ void CAClientLocalLogins::DispatchEntry(size_t Index, bool Manual)
 		return;
 
 	const SEntry &Entry = m_vEntries[Index];
-	if(Entry.m_aSecret[0] == '\0')
+	if(Entry.m_aSecret[0] == '\0' || (!Manual && !Entry.m_AutoSend))
 		return;
 
 	char aCmd[192];

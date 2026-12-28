@@ -222,9 +222,8 @@ bool CAClientMutes::ToggleMuted(const char *pName)
 		return false;
 
 	bool NextState = false;
-	if(m_MutedKeys.find(Key) != m_MutedKeys.end())
+	if(m_MutedKeys.erase(Key) > 0)
 	{
-		m_MutedKeys.erase(Key);
 		m_vDisplayNames.erase(
 			std::remove_if(m_vDisplayNames.begin(), m_vDisplayNames.end(),
 				[&Key](const std::string &Entry) {
@@ -296,12 +295,13 @@ void CAClientMutes::SyncSlot(int ClientId, const char *pName, bool &OutChatIgnor
 		return;
 	}
 
-	// Fast O(1) steady-state check: skip hash lookup if neither revision nor slot name changed.
-	if(m_aLastSlotRevision[ClientId] == m_Revision &&
-		m_aaLastSlotName[ClientId][0] == pName[0] &&
-		str_comp(m_aaLastSlotName[ClientId], pName) == 0)
+	// Fast O(1) steady-state check: skip all string work when mute list is empty and revision matches.
+	if(m_aLastSlotRevision[ClientId] == m_Revision)
 	{
-		return;
+		if(m_MutedKeys.empty())
+			return;
+		if(m_aaLastSlotName[ClientId][0] == pName[0] && str_comp(m_aaLastSlotName[ClientId], pName) == 0)
+			return;
 	}
 
 	str_copy(m_aaLastSlotName[ClientId], pName, sizeof(m_aaLastSlotName[ClientId]));

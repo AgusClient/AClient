@@ -16,6 +16,7 @@ public:
 	int Sizeof() const override { return sizeof(*this); }
 	void OnInit() override;
 	void OnConsoleInit() override;
+	void OnReset() override { ResetSlotCache(); }
 
 	bool Load();
 	bool Save() const;
