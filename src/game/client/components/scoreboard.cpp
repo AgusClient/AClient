@@ -5,6 +5,9 @@
 #include <base/dbg.h>
 #include <base/time.h>
 
+#include <algorithm>
+#include <cmath>
+
 #include <engine/console.h>
 #include <engine/demo.h>
 #include <engine/font_icons.h>
@@ -42,8 +45,23 @@ void CScoreboard::SetUiMousePos(vec2 Pos)
 	Ui()->OnCursorMove(Pos.x - UpdatedMousePos.x, Pos.y - UpdatedMousePos.y);
 }
 
+void CScoreboard::FlushVoiceVolumeDrag()
+{
+	const int Slot = m_VoiceDraggingSlot;
+	const bool WasDirty = m_VoiceDragDirty;
+	m_VoiceDraggingSlot = -1;
+	m_VoiceDragDirty = false;
+	if(Slot < 0 || Slot >= MAX_CLIENTS)
+		return;
+	if(GameClient() && Ui() && Ui()->ActiveItem() == &m_aVoiceSliderIds[Slot])
+		Ui()->SetActiveItem(nullptr);
+	if(WasDirty && GameClient())
+		GameClient()->m_AClientVoice.CommitClientVolume(Slot);
+}
+
 void CScoreboard::LockMouse()
 {
+	FlushVoiceVolumeDrag();
 	Ui()->ClosePopupMenus();
 	m_MouseUnlocked = false;
 	SetUiMousePos(m_LastMousePos.value());
@@ -61,7 +79,7 @@ void CScoreboard::ConKeyScoreboard(IConsole::IResult *pResult, void *pUserData)
 
 	if(!pSelf->IsActive() && pSelf->m_MouseUnlocked)
 	{
-		if(!pSelf->Ui()->IsPopupOpen(&pSelf->m_ScoreboardPopupContext))
+		if(!pSelf->Ui()->IsPopupOpen(&pSelf->m_ScoreboardPopupContext) && pSelf->m_VoiceDraggingSlot < 0)
 		{
 			pSelf->LockMouse();
 		}
@@ -127,6 +145,8 @@ void CScoreboard::OnInit()
 
 void CScoreboard::OnReset()
 {
+	FlushVoiceVolumeDrag();
+	m_VoicePanelScrollRegion.Reset();
 	m_Active = false;
 	m_MouseUnlocked = false;
 	m_LastMousePos = std::nullopt;
@@ -169,6 +189,7 @@ void CScoreboard::ResetTexts()
 
 void CScoreboard::OnShutdown()
 {
+	FlushVoiceVolumeDrag();
 	ResetTexts();
 }
 
@@ -181,7 +202,7 @@ void CScoreboard::OnRelease()
 {
 	m_Active = false;
 
-	if(m_MouseUnlocked && !Ui()->IsPopupOpen(&m_ScoreboardPopupContext))
+	if(m_MouseUnlocked && !Ui()->IsPopupOpen(&m_ScoreboardPopupContext) && m_VoiceDraggingSlot < 0)
 	{
 		LockMouse();
 	}
@@ -1301,6 +1322,7 @@ void CScoreboard::OnRender()
 	const float TitleHeight = 30.0f;
 
 	CUIRect Scoreboard = {(Screen.w - ScoreboardWidth) / 2.0f, 75.0f, ScoreboardWidth, 355.0f + TitleHeight};
+	const CUIRect ScoreboardBounds = Scoreboard;
 	CScoreboardRenderState RenderState{};
 
 	if(Teams)
@@ -1446,6 +1468,15 @@ void CScoreboard::OnRender()
 
 	RenderRecordingNotification((Screen.w / 7) * 4 + 10);
 
+	if(InteractiveUi && m_MouseUnlocked && g_Config.m_AcVoiceEnabled != 0 && Client()->State() == IClient::STATE_ONLINE)
+	{
+		RenderVoicePanel(Screen, ScoreboardBounds);
+	}
+	else if(m_VoiceDraggingSlot >= 0)
+	{
+		FlushVoiceVolumeDrag();
+	}
+
 	if(InteractiveUi)
 	{
 		Ui()->RenderPopupMenus();
@@ -1454,6 +1485,357 @@ void CScoreboard::OnRender()
 			RenderTools()->RenderCursor(Ui()->MousePos(), 24.0f);
 
 		Ui()->FinishCheck();
+	}
+}
+
+void CScoreboard::UpdateVoicePanelThemeCache()
+{
+	const int Preset = g_Config.m_AcUiThemePreset;
+	const int ModernUi = g_Config.m_AcModernUi;
+	const int OpacityPct = g_Config.m_AcOledUiAlpha;
+	const int CustomEnabled = g_Config.m_AcThemeCustomEnabled;
+	const unsigned int BgCol = g_Config.m_AcThemeBgColor;
+	const unsigned int SurfCol = g_Config.m_AcThemeSurfaceColor;
+	const unsigned int AccCol = g_Config.m_AcThemeAccentColor;
+
+	if(Preset == m_CachedVoiceThemePreset &&
+		ModernUi == m_CachedVoiceModernUi &&
+		OpacityPct == m_CachedVoiceOpacity &&
+		CustomEnabled == m_CachedVoiceCustomEnabled &&
+		BgCol == m_CachedVoiceBgCol &&
+		SurfCol == m_CachedVoiceSurfCol &&
+		AccCol == m_CachedVoiceAccCol)
+	{
+		return;
+	}
+
+	m_CachedVoiceThemePreset = Preset;
+	m_CachedVoiceModernUi = ModernUi;
+	m_CachedVoiceOpacity = OpacityPct;
+	m_CachedVoiceCustomEnabled = CustomEnabled;
+	m_CachedVoiceBgCol = BgCol;
+	m_CachedVoiceSurfCol = SurfCol;
+	m_CachedVoiceAccCol = AccCol;
+
+	const float Opacity = std::clamp(OpacityPct / 100.0f, 0.60f, 0.98f);
+	const int ActivePreset = AcTheme::IsStructuredPreset(Preset) ? Preset : (ModernUi != 0 ? AcTheme::AC_THEME_CUSTOM : AcTheme::AC_THEME_CLASSIC);
+
+	if(ActivePreset == AcTheme::AC_THEME_CLASSIC)
+	{
+		m_VoicePanelBg = ColorRGBA(0.0f, 0.0f, 0.0f, 0.65f);
+		m_VoicePanelHeaderBg = ColorRGBA(0.0f, 0.0f, 0.0f, 0.78f);
+		m_VoicePanelCardBg = ColorRGBA(1.0f, 1.0f, 1.0f, 0.06f);
+		m_VoicePanelBorder = ColorRGBA(1.0f, 1.0f, 1.0f, 0.16f);
+		m_VoicePanelAccent = ColorRGBA(0.32f, 0.72f, 1.0f, 0.95f);
+		m_VoicePanelTextPrimary = ColorRGBA(0.96f, 0.97f, 0.99f, 1.0f);
+		m_VoicePanelTextMuted = ColorRGBA(0.72f, 0.75f, 0.82f, 1.0f);
+		m_VoicePanelTrackBg = ColorRGBA(1.0f, 1.0f, 1.0f, 0.18f);
+		m_VoicePanelTick100Color = ColorRGBA(1.0f, 1.0f, 1.0f, 0.35f);
+		m_VoicePanelBtnBg = ColorRGBA(1.0f, 1.0f, 1.0f, 0.14f);
+		m_VoicePanelBtnHover = ColorRGBA(1.0f, 1.0f, 1.0f, 0.25f);
+		return;
+	}
+
+	AcTheme::SAcThemePalette Pal = AcTheme::GetPalette(ActivePreset, Opacity);
+	if(AcTheme::IsStructuredPreset(ActivePreset) && CustomEnabled != 0)
+	{
+		const ColorRGBA CustomBg = color_cast<ColorRGBA>(ColorHSLA(BgCol));
+		const ColorRGBA CustomSurf = color_cast<ColorRGBA>(ColorHSLA(SurfCol));
+		const ColorRGBA CustomAcc = color_cast<ColorRGBA>(ColorHSLA(AccCol));
+		AcTheme::ApplyCustomSwatches(Pal, CustomBg, CustomSurf, CustomAcc, Opacity);
+	}
+
+	const bool LightPanel = AcTheme::Luma(Pal.m_PanelBg) > 0.50f;
+	m_VoicePanelBg = Pal.m_PanelBg;
+	m_VoicePanelHeaderBg = Pal.m_TopBarBg;
+	m_VoicePanelCardBg = Pal.m_CardBg;
+	m_VoicePanelBorder = Pal.m_Border;
+	m_VoicePanelAccent = Pal.m_Accent;
+	m_VoicePanelTextPrimary = LightPanel ? ColorRGBA(0.09f, 0.09f, 0.11f, 1.0f) : ColorRGBA(0.95f, 0.96f, 0.98f, 1.0f);
+	m_VoicePanelTextMuted = LightPanel ? ColorRGBA(0.32f, 0.34f, 0.40f, 1.0f) : ColorRGBA(0.68f, 0.71f, 0.78f, 1.0f);
+	m_VoicePanelTrackBg = LightPanel ? ColorRGBA(0.0f, 0.0f, 0.0f, 0.18f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.16f);
+	m_VoicePanelTick100Color = LightPanel ? ColorRGBA(0.0f, 0.0f, 0.0f, 0.35f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.35f);
+	m_VoicePanelBtnBg = LightPanel ? ColorRGBA(0.0f, 0.0f, 0.0f, 0.12f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.13f);
+	m_VoicePanelBtnHover = LightPanel ? ColorRGBA(0.0f, 0.0f, 0.0f, 0.22f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.24f);
+}
+
+void CScoreboard::RenderVoicePanel(const CUIRect &Screen, const CUIRect &ScoreboardBounds)
+{
+	UpdateVoicePanelThemeCache();
+
+	CAClientVoice &Voice = GameClient()->m_AClientVoice;
+	const CAClientVoice::SRoomPeerInfo *pPeers = nullptr;
+	const int NumPeers = Voice.GetCachedAvailableVoicePeers(pPeers);
+
+	const float LeftSpace = ScoreboardBounds.x - 12.0f;
+	const float PanelW = (LeftSpace >= 140.0f) ? std::min(190.0f, LeftSpace) : 160.0f;
+	const float PanelX = (LeftSpace >= 140.0f) ? (ScoreboardBounds.x - PanelW - 6.0f) : 6.0f;
+
+	const float HeaderH = 24.0f;
+	const float RowH = 38.0f;
+	const float RowGap = 4.0f;
+	const float Pad = 6.0f;
+	const float FooterH = 13.0f;
+
+	float PanelH;
+	if(NumPeers > 0)
+	{
+		const float ContentH = NumPeers * RowH + (NumPeers - 1) * RowGap;
+		PanelH = std::min(ScoreboardBounds.h, HeaderH + Pad * 2.0f + ContentH + FooterH);
+	}
+	else
+	{
+		PanelH = HeaderH + 40.0f;
+	}
+
+	CUIRect Panel = {PanelX, ScoreboardBounds.y, PanelW, PanelH};
+	Panel.Draw(m_VoicePanelBorder, IGraphics::CORNER_ALL, 6.0f);
+	CUIRect PanelInner;
+	Panel.Margin(1.0f, &PanelInner);
+	PanelInner.Draw(m_VoicePanelBg, IGraphics::CORNER_ALL, 5.0f);
+
+	CUIRect Header, Body;
+	PanelInner.HSplitTop(HeaderH, &Header, &Body);
+	Header.Draw(m_VoicePanelHeaderBg, IGraphics::CORNER_T, 5.0f);
+
+	CUIRect HeaderPad;
+	Header.VMargin(7.0f, &HeaderPad);
+	CUIRect TitleRect, StatusRect;
+	HeaderPad.VSplitLeft(HeaderPad.w * 0.48f, &TitleRect, &StatusRect);
+
+	TextRender()->TextColor(m_VoicePanelTextPrimary);
+	Ui()->DoLabel(&TitleRect, "Voice Chat", 10.0f, TEXTALIGN_ML);
+
+	char aSub[64];
+	if(Voice.IsInCustomRoom())
+		str_format(aSub, sizeof(aSub), "%s (%d)", Voice.GetCustomRoomCode(), NumPeers);
+	else if(Voice.IsRoomActive())
+		str_format(aSub, sizeof(aSub), "Team %d (%d)", Voice.GetCurrentTeam(), NumPeers);
+	else
+		str_copy(aSub, "Team 0");
+
+	SLabelProperties StatusProps;
+	StatusProps.m_MaxWidth = StatusRect.w;
+	StatusProps.m_EllipsisAtEnd = true;
+	StatusProps.m_EnableWidthCheck = false;
+	TextRender()->TextColor(m_VoicePanelTextMuted);
+	Ui()->DoLabel(&StatusRect, aSub, 8.2f, TEXTALIGN_MR, StatusProps);
+
+	if(NumPeers <= 0)
+	{
+		if(m_VoiceDraggingSlot >= 0)
+		{
+			FlushVoiceVolumeDrag();
+			if(!m_Active && !Ui()->IsPopupOpen(&m_ScoreboardPopupContext))
+				LockMouse();
+		}
+
+		Body.Margin(6.0f, &Body);
+		const char *pEmptyText = Voice.IsRoomActive() ? TCLocalize("No one in call") : TCLocalize("Join a /team or private room");
+		SLabelProperties EmptyProps;
+		EmptyProps.m_MaxWidth = Body.w;
+		EmptyProps.m_EnableWidthCheck = false;
+		TextRender()->TextColor(m_VoicePanelTextMuted);
+		Ui()->DoLabel(&Body, pEmptyText, 8.5f, TEXTALIGN_MC, EmptyProps);
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+		return;
+	}
+
+	CUIRect Footer;
+	Body.HSplitBottom(FooterH, &Body, &Footer);
+	Footer.VMargin(6.0f, &Footer);
+	SLabelProperties FooterProps;
+	FooterProps.m_MaxWidth = Footer.w;
+	FooterProps.m_EllipsisAtEnd = true;
+	FooterProps.m_EnableWidthCheck = false;
+	TextRender()->TextColor(m_VoicePanelTextMuted);
+	Ui()->DoLabel(&Footer, TCLocalize("Right-click bar to reset 100%"), 7.5f, TEXTALIGN_MC, FooterProps);
+
+	Body.Margin(Pad, &Body);
+
+	CScrollRegionParams ScrollParams;
+	ScrollParams.m_ScrollbarThickness = 7.0f;
+	ScrollParams.m_ScrollbarMargin = 3.0f;
+	ScrollParams.m_ScrollUnit = RowH + RowGap;
+	ScrollParams.m_ForceShowScrollbar = false;
+	ScrollParams.m_RailBgColor = m_VoicePanelTrackBg;
+	ScrollParams.m_SliderColor = m_VoicePanelTextMuted.WithAlpha(0.55f);
+	ScrollParams.m_SliderColorHover = m_VoicePanelTextPrimary.WithAlpha(0.80f);
+	ScrollParams.m_SliderColorGrabbed = m_VoicePanelAccent;
+
+	const bool PopupOpen = Ui()->IsPopupOpen(&m_ScoreboardPopupContext) || Ui()->IsPopupOpen(&m_MapTitlePopupContext);
+	const ColorRGBA SpeakingDotColor(0.25f, 0.95f, 0.45f, 1.0f);
+	const ColorRGBA MutedDotColor(0.85f, 0.30f, 0.30f, 0.90f);
+	const ColorRGBA MuteActiveBg(0.82f, 0.24f, 0.24f, 0.88f);
+	const ColorRGBA MuteActiveHover(0.92f, 0.30f, 0.30f, 0.96f);
+
+	CUIRect ListView = Body;
+	m_VoicePanelScrollRegion.Begin(&ListView, &ScrollParams);
+
+	bool DraggingSlotSeen = false;
+	for(int Idx = 0; Idx < NumPeers; ++Idx)
+	{
+		const int Slot = pPeers[Idx].m_VirtualSlot;
+		if(Slot < 0 || Slot >= MAX_CLIENTS)
+			continue;
+
+		CUIRect Row;
+		ListView.HSplitTop(RowH, &Row, &ListView);
+		if(Idx + 1 < NumPeers)
+			ListView.HSplitTop(RowGap, nullptr, &ListView);
+
+		if(!m_VoicePanelScrollRegion.AddRect(Row))
+			continue;
+
+		Row.Draw(m_VoicePanelCardBg, IGraphics::CORNER_ALL, 4.0f);
+		CUIRect Inner;
+		Row.Margin(4.0f, &Inner);
+
+		CUIRect TopRow, BottomRow;
+		Inner.HSplitTop(15.0f, &TopRow, &BottomRow);
+		BottomRow.HSplitTop(2.0f, nullptr, &BottomRow);
+
+		const bool Muted = Voice.IsClientMuted(Slot);
+		const bool Speaking = !Muted && Voice.IsClientSpeaking(Slot);
+		int CurVol = Voice.GetClientVolume(Slot);
+
+		// Top row: speaking dot | name | volume % | mute button
+		CUIRect DotSlot, MuteBtn, PctRect, NameRect;
+		TopRow.VSplitLeft(9.0f, &DotSlot, &NameRect);
+		CUIRect Dot = {DotSlot.x, DotSlot.y + (DotSlot.h - 6.0f) * 0.5f, 6.0f, 6.0f};
+		const ColorRGBA DotCol = Muted ? MutedDotColor : (Speaking ? SpeakingDotColor : m_VoicePanelTextMuted.WithAlpha(0.45f));
+		Dot.Draw(DotCol, IGraphics::CORNER_ALL, 3.0f);
+
+		NameRect.VSplitRight(33.0f, &NameRect, &MuteBtn);
+		NameRect.VSplitRight(3.0f, &NameRect, nullptr);
+		NameRect.VSplitRight(29.0f, &NameRect, &PctRect);
+		NameRect.VSplitRight(2.0f, &NameRect, nullptr);
+
+		if(!PopupOpen)
+		{
+			if(Ui()->DoButtonLogic(&m_aVoiceMuteBtns[Slot], 0, &MuteBtn, BUTTONFLAG_LEFT))
+				Voice.ToggleClientMute(Slot);
+		}
+		const bool MuteHovered = !PopupOpen && Ui()->HotItem() == &m_aVoiceMuteBtns[Slot];
+		const ColorRGBA MuteBg = Muted ? (MuteHovered ? MuteActiveHover : MuteActiveBg) : (MuteHovered ? m_VoicePanelBtnHover : m_VoicePanelBtnBg);
+		MuteBtn.Draw(MuteBg, IGraphics::CORNER_ALL, 3.0f);
+		TextRender()->TextColor(Muted ? ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f) : m_VoicePanelTextPrimary);
+		Ui()->DoLabel(&MuteBtn, Muted ? "Muted" : "Mute", 7.8f, TEXTALIGN_MC);
+
+		// Bottom row: interactive horizontal volume slider (0%..200%)
+		const void *pSliderId = &m_aVoiceSliderIds[Slot];
+		const CUIRect BarHit = BottomRow;
+		CUIRect Track;
+		BottomRow.HMargin((BottomRow.h - 5.0f) * 0.5f, &Track);
+		Track.VMargin(3.0f, &Track);
+
+		const bool Hovered = !PopupOpen && Ui()->MouseHovered(&BarHit);
+		if(Hovered && !Ui()->ActiveItem())
+			Ui()->SetHotItem(pSliderId);
+
+		bool Grabbed = false;
+		if(Ui()->CheckActiveItem(pSliderId))
+		{
+			DraggingSlotSeen = true;
+			if(Ui()->MouseButton(0))
+			{
+				Grabbed = true;
+			}
+			else
+			{
+				Ui()->SetActiveItem(nullptr);
+				if(m_VoiceDraggingSlot == Slot)
+					FlushVoiceVolumeDrag();
+				if(!m_Active && !Ui()->IsPopupOpen(&m_ScoreboardPopupContext))
+					LockMouse();
+			}
+		}
+		else if(!PopupOpen && (Ui()->HotItem() == pSliderId || Hovered) && !Ui()->ActiveItem() && Ui()->MouseButtonClicked(0))
+		{
+			Ui()->SetActiveItem(pSliderId);
+			m_VoiceDraggingSlot = Slot;
+			DraggingSlotSeen = true;
+			Grabbed = true;
+		}
+
+		if(Grabbed && Track.w > 1.0f)
+		{
+			const float Ratio = std::clamp((Ui()->MouseX() - Track.x) / Track.w, 0.0f, 1.0f);
+			const int NewVol = std::clamp((int)std::lround(Ratio * 200.0f), 0, 200);
+			if(NewVol != CurVol)
+			{
+				Voice.SetClientVolumeLive(Slot, NewVol);
+				CurVol = NewVol;
+				m_VoiceDragDirty = true;
+			}
+		}
+		else if(Hovered && !Ui()->ActiveItem())
+		{
+			if(Ui()->MouseButtonClicked(1))
+			{
+				Voice.SetClientVolume(Slot, 100);
+				CurVol = 100;
+			}
+			else if(Input()->ModifierIsPressed())
+			{
+				if(Input()->KeyPress(KEY_MOUSE_WHEEL_UP))
+				{
+					CurVol = std::min(200, CurVol + 5);
+					Voice.SetClientVolume(Slot, CurVol);
+				}
+				else if(Input()->KeyPress(KEY_MOUSE_WHEEL_DOWN))
+				{
+					CurVol = std::max(0, CurVol - 5);
+					Voice.SetClientVolume(Slot, CurVol);
+				}
+			}
+		}
+
+		// Draw name and updated percentage after interaction so labels match current drag frame
+		SLabelProperties NameProps;
+		NameProps.m_MaxWidth = NameRect.w;
+		NameProps.m_EllipsisAtEnd = true;
+		NameProps.m_EnableWidthCheck = false;
+		TextRender()->TextColor(Muted ? m_VoicePanelTextMuted : m_VoicePanelTextPrimary);
+		Ui()->DoLabel(&NameRect, pPeers[Idx].m_aName, 8.8f, TEXTALIGN_ML, NameProps);
+
+		char aPct[12];
+		str_format(aPct, sizeof(aPct), "%d%%", CurVol);
+		TextRender()->TextColor(Muted || CurVol == 0 ? m_VoicePanelTextMuted : m_VoicePanelTextPrimary);
+		Ui()->DoLabel(&PctRect, aPct, 8.2f, TEXTALIGN_MR);
+
+		// Draw slider track, 100% center mark, fill and knob
+		Track.Draw(m_VoicePanelTrackBg, IGraphics::CORNER_ALL, Track.h * 0.5f);
+
+		CUIRect Tick100 = {Track.x + Track.w * 0.5f - 0.5f, Track.y - 1.5f, 1.0f, Track.h + 3.0f};
+		Tick100.Draw(m_VoicePanelTick100Color, IGraphics::CORNER_NONE, 0.0f);
+
+		const float Norm = std::clamp(CurVol / 200.0f, 0.0f, 1.0f);
+		if(Norm > 0.0f)
+		{
+			CUIRect Fill = {Track.x, Track.y, std::max(Track.h, Track.w * Norm), Track.h};
+			const ColorRGBA FillCol = (Muted || CurVol == 0) ? m_VoicePanelTextMuted.WithAlpha(0.55f) : m_VoicePanelAccent;
+			Fill.Draw(FillCol, IGraphics::CORNER_ALL, Track.h * 0.5f);
+		}
+
+		const float KnobSize = (Grabbed || Hovered) ? 9.5f : 8.0f;
+		const float KnobCenterX = Track.x + Track.w * Norm;
+		const float KnobCenterY = Track.y + Track.h * 0.5f;
+		CUIRect KnobBg = {KnobCenterX - KnobSize * 0.5f - 0.75f, KnobCenterY - KnobSize * 0.5f - 0.75f, KnobSize + 1.5f, KnobSize + 1.5f};
+		KnobBg.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.55f), IGraphics::CORNER_ALL, KnobBg.h * 0.5f);
+		CUIRect Knob = {KnobCenterX - KnobSize * 0.5f, KnobCenterY - KnobSize * 0.5f, KnobSize, KnobSize};
+		const ColorRGBA KnobCol = (Muted || CurVol == 0) ? ColorRGBA(0.70f, 0.72f, 0.76f, 1.0f) : ColorRGBA(0.98f, 0.98f, 1.0f, 1.0f);
+		Knob.Draw(KnobCol, IGraphics::CORNER_ALL, Knob.h * 0.5f);
+	}
+
+	m_VoicePanelScrollRegion.End();
+	TextRender()->TextColor(TextRender()->DefaultTextColor());
+
+	if(m_VoiceDraggingSlot >= 0 && !DraggingSlotSeen)
+	{
+		FlushVoiceVolumeDrag();
+		if(!m_Active && !Ui()->IsPopupOpen(&m_ScoreboardPopupContext))
+			LockMouse();
 	}
 }
 
@@ -1466,7 +1848,7 @@ bool CScoreboard::IsActive() const
 	if(GameClient()->m_Statboard.IsActive())
 		return false;
 
-	if(m_MouseUnlocked && Ui()->IsPopupOpen(&m_ScoreboardPopupContext))
+	if(m_MouseUnlocked && (Ui()->IsPopupOpen(&m_ScoreboardPopupContext) || m_VoiceDraggingSlot >= 0))
 		return true;
 
 	if(m_Active)

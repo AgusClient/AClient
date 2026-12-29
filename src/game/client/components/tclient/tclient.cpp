@@ -1499,10 +1499,13 @@ bool CTClient::InitiateVersionDownload(int ReleaseIndex)
 
 bool CTClient::ReplaceExecutable()
 {
-	IOHANDLE CheckFile = Storage()->OpenFile("update/DDNet_new.exe", IOFLAG_READ, -2);
+	char aTmpPath[IO_MAX_PATH_LENGTH];
+	Storage()->GetBinaryPath("update/DDNet_new.exe", aTmpPath, sizeof(aTmpPath));
+
+	IOHANDLE CheckFile = Storage()->OpenFile(aTmpPath, IOFLAG_READ, IStorage::TYPE_ABSOLUTE);
 	if(!CheckFile)
 	{
-		log_error("updater", "Downloaded file not found at update/DDNet_new.exe");
+		log_error("updater", "Downloaded file not found at '%s'", aTmpPath);
 		return false;
 	}
 	const int64_t FileSize = io_length(CheckFile);
@@ -1512,8 +1515,8 @@ bool CTClient::ReplaceExecutable()
 
 	if(FileSize < 1024 * 1024)
 	{
-		log_error("updater", "Downloaded file is too small (%ld bytes)", FileSize);
-		Storage()->RemoveFile("update/DDNet_new.exe", -2);
+		log_error("updater", "Downloaded file is too small (%ld bytes)", (long)FileSize);
+		Storage()->RemoveBinaryFile("update/DDNet_new.exe");
 		str_copy(m_aUpdateStatus, "Error: ejecutable descargado invalido.", sizeof(m_aUpdateStatus));
 		return false;
 	}
@@ -1521,7 +1524,7 @@ bool CTClient::ReplaceExecutable()
 	if(MagicBytes != 2 || aMagic[0] != 'M' || aMagic[1] != 'Z')
 	{
 		log_error("updater", "Downloaded file is missing Windows PE (MZ) signature");
-		Storage()->RemoveFile("update/DDNet_new.exe", -2);
+		Storage()->RemoveBinaryFile("update/DDNet_new.exe");
 		str_copy(m_aUpdateStatus, "Error: el archivo descargado no es un .exe valido.", sizeof(m_aUpdateStatus));
 		return false;
 	}
@@ -1529,7 +1532,7 @@ bool CTClient::ReplaceExecutable()
 	if(m_DownloadingExpectedSize > 0 && FileSize != m_DownloadingExpectedSize)
 	{
 		log_error("updater", "Downloaded file size mismatch (got %ld, expected %ld)", (long)FileSize, (long)m_DownloadingExpectedSize);
-		Storage()->RemoveFile("update/DDNet_new.exe", -2);
+		Storage()->RemoveBinaryFile("update/DDNet_new.exe");
 		str_copy(m_aUpdateStatus, "Error: tamano de archivo descargado no coincide.", sizeof(m_aUpdateStatus));
 		return false;
 	}
@@ -1539,11 +1542,11 @@ bool CTClient::ReplaceExecutable()
 		SHA256_DIGEST ExpectedDigest;
 		SHA256_DIGEST ActualDigest;
 		if(sha256_from_str(&ExpectedDigest, m_aDownloadingSha256) != 0 ||
-			!Storage()->CalculateHashes("update/DDNet_new.exe", -2, &ActualDigest) ||
+			!Storage()->CalculateHashes(aTmpPath, IStorage::TYPE_ABSOLUTE, &ActualDigest) ||
 			ActualDigest != ExpectedDigest)
 		{
 			log_error("updater", "Downloaded executable failed SHA-256 verification");
-			Storage()->RemoveFile("update/DDNet_new.exe", -2);
+			Storage()->RemoveBinaryFile("update/DDNet_new.exe");
 			str_copy(m_aUpdateStatus, "Error: verificacion SHA-256 fallida.", sizeof(m_aUpdateStatus));
 			return false;
 		}

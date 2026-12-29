@@ -7,9 +7,11 @@
 #include <engine/graphics.h>
 
 #include <game/client/component.h>
+#include <game/client/components/tclient/aclient_theme.h>
 #include <game/client/lineinput.h>
 #include <game/client/ui.h>
 #include <game/client/ui_rect.h>
+#include <game/client/ui_scrollregion.h>
 
 class CScoreboard : public CComponent
 {
@@ -31,6 +33,9 @@ class CScoreboard : public CComponent
 	void RenderSpectators(CUIRect Spectators);
 	void RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart, int CountEnd, CScoreboardRenderState &State, int NumPlayersForSize = -1);
 	void RenderRecordingNotification(float x);
+	void RenderVoicePanel(const CUIRect &Screen, const CUIRect &ScoreboardBounds);
+	void UpdateVoicePanelThemeCache();
+	void FlushVoiceVolumeDrag();
 
 	static void ConKeyScoreboard(IConsole::IResult *pResult, void *pUserData);
 	static void ConToggleScoreboardCursor(IConsole::IResult *pResult, void *pUserData);
@@ -166,6 +171,32 @@ class CScoreboard : public CComponent
 	float m_CachedScoreLengthFontSize = -1.0f;
 	bool m_CachedScoreLengthUseTime = false;
 	float m_CachedScoreLength = 0.0f;
+
+	CScrollRegion m_VoicePanelScrollRegion;
+	char m_aVoiceSliderIds[MAX_CLIENTS] = {};
+	CButtonContainer m_aVoiceMuteBtns[MAX_CLIENTS];
+	int m_VoiceDraggingSlot = -1;
+	bool m_VoiceDragDirty = false;
+
+	// Cached voice panel theme colors (recomputed only when theme config changes)
+	int m_CachedVoiceThemePreset = -1;
+	int m_CachedVoiceModernUi = -1;
+	int m_CachedVoiceOpacity = -1;
+	int m_CachedVoiceCustomEnabled = -1;
+	unsigned int m_CachedVoiceBgCol = 0;
+	unsigned int m_CachedVoiceSurfCol = 0;
+	unsigned int m_CachedVoiceAccCol = 0;
+	ColorRGBA m_VoicePanelBg = ColorRGBA(0.0f, 0.0f, 0.0f, 0.65f);
+	ColorRGBA m_VoicePanelHeaderBg = ColorRGBA(0.0f, 0.0f, 0.0f, 0.75f);
+	ColorRGBA m_VoicePanelCardBg = ColorRGBA(0.08f, 0.09f, 0.12f, 0.72f);
+	ColorRGBA m_VoicePanelBorder = ColorRGBA(1.0f, 1.0f, 1.0f, 0.18f);
+	ColorRGBA m_VoicePanelAccent = ColorRGBA(0.35f, 0.72f, 1.0f, 0.95f);
+	ColorRGBA m_VoicePanelTextPrimary = ColorRGBA(0.96f, 0.96f, 0.98f, 1.0f);
+	ColorRGBA m_VoicePanelTextMuted = ColorRGBA(0.68f, 0.71f, 0.77f, 1.0f);
+	ColorRGBA m_VoicePanelTrackBg = ColorRGBA(1.0f, 1.0f, 1.0f, 0.16f);
+	ColorRGBA m_VoicePanelTick100Color = ColorRGBA(1.0f, 1.0f, 1.0f, 0.35f);
+	ColorRGBA m_VoicePanelBtnBg = ColorRGBA(1.0f, 1.0f, 1.0f, 0.14f);
+	ColorRGBA m_VoicePanelBtnHover = ColorRGBA(1.0f, 1.0f, 1.0f, 0.24f);
 
 public:
 	void ResetTexts();

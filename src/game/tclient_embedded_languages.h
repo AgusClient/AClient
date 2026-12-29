@@ -248,6 +248,9 @@ static const SEmbeddedTranslationEntry s_aEmbeddedTranslations[] = {
 	{"Could not add this image", "No se pudo añadir esta imagen", nullptr, nullptr, nullptr, nullptr},
 	{"Gameskins", "Gameskins", nullptr, nullptr, nullptr, nullptr},
 	{"Likes: %d", "Me gusta: %d", nullptr, nullptr, nullptr, nullptr},
+	{"No one in call", "Nadie en llamada", "Никого в звонке", "Ninguém na chamada", "通话中无人", "Personne en appel"},
+	{"Join a /team or private room", "Entrá a un /team o sala privada", "Войдите в /team или приватную комнату", "Entre em um /team ou sala privada", "加入 /team 或私密房间", "Rejoignez un /team ou un salon privé"},
+	{"Right-click bar to reset 100%", "Click derecho en la barra: 100%", "ПКМ по полосе: сброс 100%", "Botão direito na barra: 100%", "右键音量条重置为 100%", "Clic droit sur la barre : 100%"},
 };
 
 static const char *TCLocalizeEmbedded(const char *pStr, const char *pLangFile)

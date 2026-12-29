@@ -9882,10 +9882,12 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 		static CButtonContainer s_aPeerMuteBtns[MAX_CLIENTS];
 		static CButtonContainer s_aPeerInviteBtns[MAX_CLIENTS];
 
-		const auto vAvailablePeers = Voice.GetAvailableVoicePeers();
+		const CAClientVoice::SRoomPeerInfo *pAvailablePeers = nullptr;
+		const int NumAvailablePeers = Voice.GetCachedAvailableVoicePeers(pAvailablePeers);
 		int ShownPeers = 0;
-		for(const auto &Peer : vAvailablePeers)
+		for(int PeerIdx = 0; PeerIdx < NumAvailablePeers; ++PeerIdx)
 		{
+			const auto &Peer = pAvailablePeers[PeerIdx];
 			const int Slot = Peer.m_VirtualSlot;
 			if(Slot < 0 || Slot >= MAX_CLIENTS)
 				continue;
@@ -9943,9 +9945,9 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 					continue;
 				const char *pSrvName = GameClient()->m_aClients[i].m_aName;
 				bool AlreadyInRoom = false;
-				for(const auto &Peer : vAvailablePeers)
+				for(int PeerIdx = 0; PeerIdx < NumAvailablePeers; ++PeerIdx)
 				{
-					if(str_comp_nocase(Peer.m_aName, pSrvName) == 0)
+					if(str_comp_nocase(pAvailablePeers[PeerIdx].m_aName, pSrvName) == 0)
 					{
 						AlreadyInRoom = true;
 						break;

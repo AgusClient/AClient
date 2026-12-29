@@ -90,6 +90,19 @@ public:
 	void SetClientVolume(int ClientId, int Volume);
 	void NotifyClientVolumeChanged(int ClientId);
 
+	// O(1) live volume update with zero heap allocations for smooth slider dragging.
+	// Call CommitClientVolume(ClientId) once dragging finishes to sync & persist.
+	void SetClientVolumeLive(int ClientId, int Volume)
+	{
+		if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+			return;
+		m_aPeerVolume[ClientId] = std::clamp(Volume, 0, 200);
+	}
+	void CommitClientVolume(int ClientId)
+	{
+		NotifyClientVolumeChanged(ClientId);
+	}
+
 	int *GetClientVolumePtr(int ClientId)
 	{
 		if(ClientId < 0 || ClientId >= MAX_CLIENTS)
@@ -132,6 +145,8 @@ public:
 	void DeclinePendingInvite();
 	const std::vector<SRoomPeerInfo> &GetRoomPeers() const { return m_vRoomPeers; }
 	std::vector<SRoomPeerInfo> GetAvailableVoicePeers() const;
+	// Zero-allocation cached available peers for hot-path UI (e.g. Scoreboard voice panel).
+	int GetCachedAvailableVoicePeers(const SRoomPeerInfo *&pOutPeers) const;
 
 private:
 	struct SVoicePeer
@@ -192,6 +207,14 @@ private:
 	std::unordered_map<std::string, SPeerSavedPref, SVoiceStringHash, std::equal_to<>> m_mSavedPeerPrefs;
 	std::vector<SRoomPeerInfo> m_vRoomPeers;
 	std::unordered_map<uint32_t, int> m_mSenderIdToSlot;
+	mutable SRoomPeerInfo m_aCachedAvailablePeers[MAX_CLIENTS] = {};
+	mutable int m_NumCachedAvailablePeers = 0;
+	mutable bool m_AvailablePeersDirty = true;
+	mutable int64_t m_LastAvailablePeersRefresh = 0;
+	mutable int m_LastCachedLocalId = -1;
+	mutable int m_LastCachedTeam = -1;
+	mutable int m_LastCachedOnlyTeam = -1;
+	mutable uint64_t m_LastCachedRoomHash = 0;
 	bool m_RelaySupportsRoomPeers = false;
 	char m_aLastCheckedModKey[128] = {};
 	int64_t m_LastVolumeSyncTime = 0;
@@ -199,6 +222,7 @@ private:
 	// O(1) bitmasks covering all MAX_CLIENTS (128 = 2 * 64)
 	uint64_t m_aActiveAudioMask[2] = {0, 0};
 	uint64_t m_aSpeakingHudMask[2] = {0, 0};
+	mutable uint64_t m_aRecentPeerMask[2] = {0, 0};
 
 	uint64_t m_CurrentRoomHash = 0;
 	NETADDR m_LastServerAddr = {};
@@ -239,6 +263,8 @@ private:
 	void StopSubsystem();
 	void UpdateRelayAddress();
 	void UpdateRoomState();
+	void MarkAvailablePeersDirty() { m_AvailablePeersDirty = true; }
+	void RefreshCachedAvailablePeers(int64_t Now) const;
 	void SendControlPacket(uint8_t Type, uint64_t RoomHash);
 	void SendNameBeacon(uint64_t RoomHash);
 	void PumpOutgoingAudio();

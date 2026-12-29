@@ -246,6 +246,7 @@ void CAClientVoice::OnInit()
 		m_aaRoomPeerName[i][0] = '\0';
 	}
 	LoadPlayerPrefsFromConfig();
+	MarkAvailablePeersDirty();
 	if(g_Config.m_AcVoiceModKey[0] != '\0')
 	{
 		const std::string Clean = TrimCopy(g_Config.m_AcVoiceModKey);
@@ -532,12 +533,14 @@ void CAClientVoice::SetPlayerMutedByName(const char *pName, bool Muted)
 
 void CAClientVoice::SyncPlayerVolumesByName()
 {
+	bool AnyNameChanged = false;
 	for(int i = 0; i < MAX_CLIENTS; ++i)
 	{
 		const char *pEffName = GetSlotEffectiveName(i);
 		if(str_comp(m_aaLastSlotName[i], pEffName) != 0)
 		{
 			str_copy(m_aaLastSlotName[i], pEffName);
+			AnyNameChanged = true;
 			if(pEffName[0] != '\0')
 			{
 				if(!IsGenericPlaceholderName(pEffName))
@@ -553,6 +556,8 @@ void CAClientVoice::SyncPlayerVolumesByName()
 			}
 		}
 	}
+	if(AnyNameChanged)
+		MarkAvailablePeersDirty();
 }
 
 void CAClientVoice::SetClientMuted(int ClientId, bool Muted)
@@ -777,6 +782,9 @@ void CAClientVoice::JoinCustomRoom(const char *pRoomCode, const char *pPassword)
 	m_aActiveAudioMask[1] = 0;
 	m_aSpeakingHudMask[0] = 0;
 	m_aSpeakingHudMask[1] = 0;
+	m_aRecentPeerMask[0] = 0;
+	m_aRecentPeerMask[1] = 0;
+	MarkAvailablePeersDirty();
 
 	if(GameClient())
 	{
@@ -809,6 +817,9 @@ void CAClientVoice::LeaveCustomRoom()
 	m_aActiveAudioMask[1] = 0;
 	m_aSpeakingHudMask[0] = 0;
 	m_aSpeakingHudMask[1] = 0;
+	m_aRecentPeerMask[0] = 0;
+	m_aRecentPeerMask[1] = 0;
+	MarkAvailablePeersDirty();
 
 	if(GameClient())
 		GameClient()->Echo("[AClient Voice] Saliste de la sala privada");
@@ -1221,11 +1232,14 @@ void CAClientVoice::StopSubsystem()
 	m_aActiveAudioMask[1] = 0;
 	m_aSpeakingHudMask[0] = 0;
 	m_aSpeakingHudMask[1] = 0;
+	m_aRecentPeerMask[0] = 0;
+	m_aRecentPeerMask[1] = 0;
 	m_LoopbackActive = false;
 	m_LoopbackPeer.ClearRing();
 	m_vRoomPeers.clear();
 	m_mSenderIdToSlot.clear();
 	m_LastVolumeSyncTime = 0;
+	MarkAvailablePeersDirty();
 
 	for(int i = 0; i < MAX_CLIENTS; ++i)
 	{
@@ -1399,6 +1413,9 @@ void CAClientVoice::UpdateRoomState()
 		m_aActiveAudioMask[1] = 0;
 		m_aSpeakingHudMask[0] = 0;
 		m_aSpeakingHudMask[1] = 0;
+		m_aRecentPeerMask[0] = 0;
+		m_aRecentPeerMask[1] = 0;
+		MarkAvailablePeersDirty();
 	}
 
 	if(!CustomRoom && Client()->State() != IClient::STATE_ONLINE)
@@ -1415,8 +1432,11 @@ void CAClientVoice::UpdateRoomState()
 			m_aActiveAudioMask[1] = 0;
 			m_aSpeakingHudMask[0] = 0;
 			m_aSpeakingHudMask[1] = 0;
+			m_aRecentPeerMask[0] = 0;
+			m_aRecentPeerMask[1] = 0;
 			m_vRoomPeers.clear();
 			m_mSenderIdToSlot.clear();
+			MarkAvailablePeersDirty();
 		}
 		return;
 	}
@@ -1466,8 +1486,11 @@ void CAClientVoice::UpdateRoomState()
 		m_aActiveAudioMask[1] = 0;
 		m_aSpeakingHudMask[0] = 0;
 		m_aSpeakingHudMask[1] = 0;
+		m_aRecentPeerMask[0] = 0;
+		m_aRecentPeerMask[1] = 0;
 		m_vRoomPeers.clear();
 		m_mSenderIdToSlot.clear();
+		MarkAvailablePeersDirty();
 
 		for(int i = 0; i < MAX_CLIENTS; ++i)
 		{
@@ -1724,6 +1747,7 @@ int CAClientVoice::ResolveOrAllocRoomSlot(uint32_t SenderId, const char *pName)
 			if(HasRealName && str_comp(Peer.m_aName, pName) != 0)
 			{
 				str_copy(Peer.m_aName, pName);
+				MarkAvailablePeersDirty();
 				if(IsInCustomRoom())
 				{
 					str_copy(m_aaRoomPeerName[Peer.m_VirtualSlot], pName);
@@ -1769,6 +1793,7 @@ int CAClientVoice::ResolveOrAllocRoomSlot(uint32_t SenderId, const char *pName)
 		}
 		m_vRoomPeers.push_back(Info);
 		m_mSenderIdToSlot[SenderId] = Chosen;
+		MarkAvailablePeersDirty();
 		if(IsInCustomRoom())
 		{
 			str_copy(m_aaRoomPeerName[Chosen], Info.m_aName);
@@ -1949,6 +1974,7 @@ void CAClientVoice::PollIncomingPackets()
 					}
 				}
 				SyncPlayerVolumesByName();
+				MarkAvailablePeersDirty();
 			}
 			continue;
 		}
@@ -1972,6 +1998,8 @@ void CAClientVoice::PollIncomingPackets()
 				{
 					m_aPeers[BeaconSlot].m_LastSenderId = SenderId;
 					m_aPeers[BeaconSlot].m_LastPacketTime = Now;
+					SetMaskBit(m_aRecentPeerMask, BeaconSlot);
+					MarkAvailablePeersDirty();
 				}
 			}
 			continue;
@@ -1997,7 +2025,11 @@ void CAClientVoice::PollIncomingPackets()
 		{
 			m_aPeers[PeerSlot].m_LastSenderId = SenderId;
 		}
+		const int64_t PrevPacketTime = m_aPeers[PeerSlot].m_LastPacketTime;
 		m_aPeers[PeerSlot].m_LastPacketTime = Now;
+		SetMaskBit(m_aRecentPeerMask, PeerSlot);
+		if(PrevPacketTime == 0 || (Now - PrevPacketTime) > (time_freq() * 20))
+			MarkAvailablePeersDirty();
 
 		if(m_aMuted[PeerSlot] || m_aPeerVolume[PeerSlot] <= 0)
 			continue;
@@ -2294,13 +2326,9 @@ void CAClientVoice::OnRender()
 	Graphics()->MapScreen(PrevScreen);
 }
 
-std::vector<CAClientVoice::SRoomPeerInfo> CAClientVoice::GetAvailableVoicePeers() const
+void CAClientVoice::RefreshCachedAvailablePeers(int64_t Now) const
 {
-	std::vector<SRoomPeerInfo> vResult;
-	if(!g_Config.m_AcVoiceEnabled || m_CurrentRoomHash == 0)
-		return vResult;
-	if(!IsInCustomRoom() && Client()->State() != IClient::STATE_ONLINE)
-		return vResult;
+	m_NumCachedAvailablePeers = 0;
 
 	const int ActiveDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int LocalId = GameClient() ? GameClient()->m_aLocalIds[ActiveDummy] : -1;
@@ -2309,7 +2337,7 @@ std::vector<CAClientVoice::SRoomPeerInfo> CAClientVoice::GetAvailableVoicePeers(
 	for(const SRoomPeerInfo &Peer : m_vRoomPeers)
 	{
 		const int Slot = Peer.m_VirtualSlot;
-		if(Slot < 0 || Slot >= MAX_CLIENTS || aIncluded[Slot])
+		if(Slot < 0 || Slot >= MAX_CLIENTS || aIncluded[Slot] || m_NumCachedAvailablePeers >= MAX_CLIENTS)
 			continue;
 
 		if(!IsInCustomRoom() && GameClient())
@@ -2330,18 +2358,26 @@ std::vector<CAClientVoice::SRoomPeerInfo> CAClientVoice::GetAvailableVoicePeers(
 			str_copy(Out.m_aName, IsInCustomRoom() ? "Amigo" : "Jugador");
 
 		aIncluded[Slot] = true;
-		vResult.push_back(Out);
+		m_aCachedAvailablePeers[m_NumCachedAvailablePeers++] = Out;
 	}
 
-	// Fallback if relay has not yet broadcast PKT_ROOM_PEERS: include peers heard recently
-	const int64_t Now = time_get();
+	// Fallback if relay has not yet broadcast PKT_ROOM_PEERS: iterate only recent speakers via bitmask O(active)
 	const int64_t RecentThreshold = time_freq() * 20;
-	for(int i = 0; i < MAX_CLIENTS; ++i)
+	for(int w = 0; w < 2 && m_NumCachedAvailablePeers < MAX_CLIENTS; ++w)
 	{
-		if(aIncluded[i] || (!IsInCustomRoom() && i == LocalId))
-			continue;
-		if(m_aPeers[i].m_LastPacketTime > 0 && (Now - m_aPeers[i].m_LastPacketTime) <= RecentThreshold)
+		uint64_t Mask = m_aRecentPeerMask[w];
+		while(Mask && m_NumCachedAvailablePeers < MAX_CLIENTS)
 		{
+			const int Bit = TrailingZeros64(Mask);
+			Mask &= (Mask - 1);
+			const int i = (w << 6) + Bit;
+			if(m_aPeers[i].m_LastPacketTime <= 0 || (Now - m_aPeers[i].m_LastPacketTime) > RecentThreshold)
+			{
+				ClearMaskBit(m_aRecentPeerMask, i);
+				continue;
+			}
+			if(aIncluded[i] || (!IsInCustomRoom() && i == LocalId))
+				continue;
 			if(!IsInCustomRoom() && GameClient())
 			{
 				if(!GameClient()->m_aClients[i].m_Active)
@@ -2357,10 +2393,54 @@ std::vector<CAClientVoice::SRoomPeerInfo> CAClientVoice::GetAvailableVoicePeers(
 			Out.m_VirtualSlot = i;
 			str_copy(Out.m_aName, pEff);
 			aIncluded[i] = true;
-			vResult.push_back(Out);
+			m_aCachedAvailablePeers[m_NumCachedAvailablePeers++] = Out;
 		}
 	}
 
+	m_AvailablePeersDirty = false;
+	m_LastAvailablePeersRefresh = Now;
+	m_LastCachedLocalId = LocalId;
+	m_LastCachedTeam = m_LastTeam;
+	m_LastCachedOnlyTeam = g_Config.m_AcVoiceOnlyTeam;
+	m_LastCachedRoomHash = m_CurrentRoomHash;
+}
+
+int CAClientVoice::GetCachedAvailableVoicePeers(const SRoomPeerInfo *&pOutPeers) const
+{
+	pOutPeers = m_aCachedAvailablePeers;
+	if(!g_Config.m_AcVoiceEnabled || m_CurrentRoomHash == 0)
+		return 0;
+	if(!IsInCustomRoom() && Client()->State() != IClient::STATE_ONLINE)
+		return 0;
+
+	const int ActiveDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const int LocalId = GameClient() ? GameClient()->m_aLocalIds[ActiveDummy] : -1;
+	const bool StateChanged = (LocalId != m_LastCachedLocalId) ||
+				  (m_LastTeam != m_LastCachedTeam) ||
+				  (g_Config.m_AcVoiceOnlyTeam != m_LastCachedOnlyTeam) ||
+				  (m_CurrentRoomHash != m_LastCachedRoomHash);
+
+	if(!m_AvailablePeersDirty && !StateChanged && m_RelaySupportsRoomPeers && IsInCustomRoom())
+		return m_NumCachedAvailablePeers;
+
+	const int64_t Now = time_get();
+	const bool PeriodicRefresh = (!m_RelaySupportsRoomPeers && (Now - m_LastAvailablePeersRefresh) >= (time_freq() / 2)) ||
+				     (!IsInCustomRoom() && (Now - m_LastAvailablePeersRefresh) >= time_freq());
+
+	if(m_AvailablePeersDirty || StateChanged || PeriodicRefresh)
+	{
+		RefreshCachedAvailablePeers(Now);
+	}
+	return m_NumCachedAvailablePeers;
+}
+
+std::vector<CAClientVoice::SRoomPeerInfo> CAClientVoice::GetAvailableVoicePeers() const
+{
+	const SRoomPeerInfo *pPeers = nullptr;
+	const int Count = GetCachedAvailableVoicePeers(pPeers);
+	std::vector<SRoomPeerInfo> vResult;
+	if(Count > 0 && pPeers)
+		vResult.assign(pPeers, pPeers + Count);
 	return vResult;
 }
 
@@ -2378,8 +2458,11 @@ void CAClientVoice::OnStateChange(int NewState, int OldState)
 		m_aActiveAudioMask[1] = 0;
 		m_aSpeakingHudMask[0] = 0;
 		m_aSpeakingHudMask[1] = 0;
+		m_aRecentPeerMask[0] = 0;
+		m_aRecentPeerMask[1] = 0;
 		m_vRoomPeers.clear();
 		m_mSenderIdToSlot.clear();
+		MarkAvailablePeersDirty();
 	}
 }
 
