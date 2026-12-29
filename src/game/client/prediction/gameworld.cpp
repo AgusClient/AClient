@@ -715,6 +715,57 @@ void CGameWorld::CopyWorldClean(CGameWorld *pFrom)
 	}
 }
 
+bool CGameWorld::CopyCharactersInPlaceFrom(CGameWorld &Src)
+{
+	if(&Src == this)
+		return true;
+
+	auto *pDst = static_cast<CCharacter *>(FindFirst(ENTTYPE_CHARACTER));
+	auto *pSrc = static_cast<CCharacter *>(Src.FindFirst(ENTTYPE_CHARACTER));
+	while(pDst && pSrc)
+	{
+		if(pDst->GetCid() != pSrc->GetCid())
+			return false;
+		pDst = static_cast<CCharacter *>(pDst->TypeNext());
+		pSrc = static_cast<CCharacter *>(pSrc->TypeNext());
+	}
+	if(pDst || pSrc)
+		return false;
+
+	pDst = static_cast<CCharacter *>(FindFirst(ENTTYPE_CHARACTER));
+	pSrc = static_cast<CCharacter *>(Src.FindFirst(ENTTYPE_CHARACTER));
+	while(pDst && pSrc)
+	{
+		CEntity *pPrev = pDst->m_pPrevTypeEntity;
+		CEntity *pNext = pDst->m_pNextTypeEntity;
+		CEntity *pParent = pDst->m_pParent;
+		CEntity *pChild = pDst->m_pChild;
+		if(pParent)
+			pParent->m_pChild = nullptr;
+		if(pChild)
+			pChild->m_pParent = nullptr;
+
+		*pDst = *pSrc;
+		pDst->m_pGameWorld = this;
+		pDst->m_pPrevTypeEntity = pPrev;
+		pDst->m_pNextTypeEntity = pNext;
+		pDst->m_pParent = nullptr;
+		pDst->m_pChild = nullptr;
+		pDst->SetCoreWorld(this);
+
+		const int Id = pDst->GetCid();
+		if(Id >= 0 && Id < MAX_CLIENTS)
+		{
+			m_apCharacters[Id] = pDst;
+			m_Core.m_apCharacters[Id] = &pDst->m_Core;
+		}
+
+		pDst = static_cast<CCharacter *>(pNext);
+		pSrc = static_cast<CCharacter *>(pSrc->TypeNext());
+	}
+	return true;
+}
+
 void CGameWorld::CopyWorld(CGameWorld *pFrom)
 {
 	if(pFrom == this || !pFrom)

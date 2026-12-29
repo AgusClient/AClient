@@ -68,7 +68,10 @@ CAClientGameSkins::~CAClientGameSkins()
 		m_pDownloadRequest->Abort();
 	if(m_pDownloadEntitiesRequest)
 		m_pDownloadEntitiesRequest->Abort();
-	FreeAllGameSkins();
+	// GPU textures are unloaded in OnShutdown() while IGraphics is still alive.
+	// Never call Graphics() or GameClient() here because they may already be destroyed.
+	m_mLoadedGameSkins.clear();
+	m_mLoadedEntitiesTextures.clear();
 	if(m_FallbackGameImage.has_value())
 	{
 		m_FallbackGameImage->Free();
@@ -500,6 +503,7 @@ void CAClientGameSkins::OnShutdown()
 		m_aLastAnnouncedPlayer[0] = '\0';
 		m_aLastAnnouncedDummy[0] = '\0';
 	}
+	FreeAllGameSkins();
 }
 
 void CAClientGameSkins::OnReset()

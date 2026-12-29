@@ -130,6 +130,25 @@ void CFastPractice::ConFastPracticeToggle(IConsole::IResult *pResult, void *pUse
 	pSelf->Toggle();
 }
 
+void CFastPractice::ConFastPracticeCopyWorldToggle(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	auto *pSelf = static_cast<CFastPractice *>(pUserData);
+	const bool Enable = g_Config.m_AcFastPracticeCopyWorld == 0;
+	g_Config.m_AcFastPracticeCopyWorld = Enable ? 1 : 0;
+	if(pSelf->Enabled())
+		pSelf->ApplyCopyWorldToggle(Enable, true);
+	else
+		pSelf->EchoPractice("copy world %s", Enable ? "enabled" : "disabled");
+}
+
+void CFastPractice::ConFastPracticeCopyWorldRefresh(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	auto *pSelf = static_cast<CFastPractice *>(pUserData);
+	pSelf->RefreshCopiedWorld();
+}
+
 void CFastPractice::ResetPracticeState()
 {
 	AcInputs::SetPracticeActive(false);
@@ -138,8 +157,16 @@ void CFastPractice::ResetPracticeState()
 	m_Ready = false;
 	m_NeedsRebuild = false;
 	m_RequireDummy = false;
+	m_CopyWorldActive = false;
+	m_HasCopiedWorldSnapshot = false;
 	m_EnableLocalClientId = -1;
 	m_EnableDummyClientId = -1;
+	m_EnableLocalTeam = TEAM_FLOCK;
+	m_EnableDummyTeam = TEAM_FLOCK;
+	m_aCopiedWorldPlayer.fill(false);
+	m_NumCopiedWorldPlayers = 0;
+	for(auto &Anchor : m_aCopiedWorldAnchors)
+		Anchor = {};
 	m_HasDummyAnchor = false;
 	m_SuppressFireOnNextPredictTick = false;
 	m_InputSuppressTicks = 0;
@@ -463,20 +490,6 @@ int CFastPractice::PartnerPracticeId() const
 	return DummyClientId;
 }
 
-bool CFastPractice::IsPracticeParticipant(int ClientId) const
-{
-	if(!m_Enabled || ClientId < 0 || ClientId >= MAX_CLIENTS)
-		return false;
-	return ClientId == m_EnableLocalClientId || (m_EnableDummyClientId >= 0 && ClientId == m_EnableDummyClientId);
-}
-
-bool CFastPractice::ShouldShowPracticeFrozenSkin(int ClientId) const
-{
-	if(!IsPracticeParticipant(ClientId))
-		return false;
-	return m_aFreezeSkinTicks[ClientId] >= FREEZE_SKIN_DEBOUNCE_TICKS;
-}
-
 void CFastPractice::UpdateFreezeSkinDebounce()
 {
 	if(!Active())
@@ -487,17 +500,23 @@ void CFastPractice::UpdateFreezeSkinDebounce()
 		return;
 	m_LastFreezeSkinDebounceTick = Tick;
 
-	const int aIds[] = {m_EnableLocalClientId, m_EnableDummyClientId};
-	for(const int ClientId : aIds)
-	{
+	const auto UpdateClient = [&](int ClientId) {
 		if(ClientId < 0 || ClientId >= MAX_CLIENTS)
-			continue;
+			return;
 
 		const bool FrozenNow = m_aPublishedValid[ClientId] && m_aPublishedPredicted[ClientId].m_FreezeEnd != 0;
 		if(FrozenNow)
 			m_aFreezeSkinTicks[ClientId] = std::min(m_aFreezeSkinTicks[ClientId] + 1, FREEZE_SKIN_DEBOUNCE_TICKS);
 		else
 			m_aFreezeSkinTicks[ClientId] = 0;
+	};
+
+	UpdateClient(m_EnableLocalClientId);
+	UpdateClient(m_EnableDummyClientId);
+	if(m_CopyWorldActive)
+	{
+		for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+			UpdateClient(m_aCopiedWorldIds[i]);
 	}
 }
 
@@ -1123,6 +1142,9 @@ void CFastPractice::CopyDynamicWorld(CGameWorld &Dst, CGameWorld &Src, bool Pres
 
 	for(const int Type : s_aDynamicTypes)
 	{
+		if(Type == CGameWorld::ENTTYPE_CHARACTER && Dst.CopyCharactersInPlaceFrom(Src))
+			continue;
+
 		for(CEntity *pEnt = Dst.FindFirst(Type), *pNext = nullptr; pEnt; pEnt = pNext)
 		{
 			pNext = pEnt->TypeNext();
@@ -1305,19 +1327,47 @@ void CFastPractice::SyncPracticeWorldConfig(CGameWorld &World)
 	World.m_Teams = GameClient()->m_Teams;
 
 	const int aIds[] = {m_EnableLocalClientId, m_EnableDummyClientId};
-	for(const int ClientId : aIds)
+	for(int i = 0; i < 2; i++)
 	{
+		const int ClientId = aIds[i];
 		if(ClientId < 0 || ClientId >= MAX_CLIENTS)
 			continue;
+		const int SavedTeam = i == 0 ? m_EnableLocalTeam : m_EnableDummyTeam;
 		if(const CCharacter *pChar = World.GetCharacterById(ClientId))
 		{
 			World.m_Teams.SetSolo(ClientId, pChar->Core()->m_Solo);
 			if(pChar->IsSuper())
 				World.m_Teams.Team(ClientId, World.m_Teams.TeamSuper());
+			else if(m_CopyWorldActive)
+				World.m_Teams.Team(ClientId, SavedTeam);
 		}
 		else
 		{
 			World.m_Teams.SetSolo(ClientId, aPracticeSolo[ClientId]);
+			if(m_CopyWorldActive)
+				World.m_Teams.Team(ClientId, SavedTeam);
+		}
+	}
+
+	if(m_CopyWorldActive)
+	{
+		for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+		{
+			const int ClientId = m_aCopiedWorldIds[i];
+			if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+				continue;
+			const SCopiedWorldAnchor &Entry = m_aCopiedWorldAnchors[ClientId];
+			if(const CCharacter *pChar = World.GetCharacterById(ClientId))
+			{
+				World.m_Teams.SetSolo(ClientId, pChar->Core()->m_Solo);
+				World.m_Teams.Team(ClientId, pChar->IsSuper() ? World.m_Teams.TeamSuper() : Entry.m_Saved.m_Team);
+			}
+			else
+			{
+				World.m_Teams.SetSolo(ClientId, aPracticeSolo[ClientId]);
+				if(Entry.m_Valid)
+					World.m_Teams.Team(ClientId, Entry.m_Saved.m_Team);
+			}
 		}
 	}
 }
@@ -1435,6 +1485,11 @@ bool CFastPractice::Rebuild()
 		StoreNeutralInput(Dummy != 0, PredTick);
 
 	m_PracticeWorld.m_GameTick = PredTick;
+	if(m_CopyWorldActive && m_HasCopiedWorldSnapshot)
+	{
+		SpawnCopiedWorldFromAnchors(m_PracticeWorld, PredTick);
+		SyncPracticeWorldConfig(m_PracticeWorld);
+	}
 	m_PracticePrevWorld.CopyWorldClean(&m_PracticeWorld);
 	SpawnStaticPickupsInWorld(m_PracticePrevWorld);
 	SyncPracticeWorldConfig(m_PracticePrevWorld);
@@ -1529,6 +1584,16 @@ void CFastPractice::ResetAttackTickHistory()
 	if(m_EnableDummyClientId >= 0)
 		if(CCharacter *pChar = m_PracticeWorld.GetCharacterById(m_EnableDummyClientId))
 			m_aLastAttackTick[m_EnableDummyClientId] = pChar->GetAttackTick();
+	if(m_CopyWorldActive)
+	{
+		for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+		{
+			const int Cid = m_aCopiedWorldIds[i];
+			if(Cid >= 0 && Cid < MAX_CLIENTS)
+				if(CCharacter *pChar = m_PracticeWorld.GetCharacterById(Cid))
+					m_aLastAttackTick[Cid] = pChar->GetAttackTick();
+		}
+	}
 }
 
 void CFastPractice::ReleaseBufferedInputState()
@@ -1611,6 +1676,348 @@ void CFastPractice::RestoreServerLockedInputs()
 	}
 }
 
+void CFastPractice::SetCopiedNeutralInput(CCharacter *pChar, int TargetX, int TargetY) const
+{
+	if(!pChar)
+		return;
+	CNetObj_PlayerInput Neutral{};
+	Neutral.m_TargetX = (TargetX == 0 && TargetY == 0) ? 1 : TargetX;
+	Neutral.m_TargetY = TargetY;
+	Neutral.m_PlayerFlags = PLAYERFLAG_PLAYING;
+	pChar->SetInput(&Neutral);
+	pChar->OnPredictedInput(&Neutral);
+	pChar->ResetInput();
+}
+
+void CFastPractice::RestoreClientFromServerSnapshot(int ClientId) const
+{
+	if(!GameClient() || ClientId < 0 || ClientId >= MAX_CLIENTS)
+		return;
+	const bool ServerSolo = GameClient()->m_Snap.m_aCharacters[ClientId].m_HasExtendedData &&
+				(GameClient()->m_Snap.m_aCharacters[ClientId].m_ExtendedData.m_Flags & CHARACTERFLAG_SOLO);
+	GameClient()->m_aClients[ClientId].m_Solo = ServerSolo;
+	GameClient()->m_Teams.SetSolo(ClientId, ServerSolo);
+	std::fill(std::begin(GameClient()->m_aClients[ClientId].m_aPredTick), std::end(GameClient()->m_aClients[ClientId].m_aPredTick), -1);
+	if(Client()->State() == IClient::STATE_ONLINE && GameClient()->m_Snap.m_aCharacters[ClientId].m_Active)
+	{
+		CCharacterCore SnapCore;
+		SnapCore.Reset();
+		SnapCore.Read(&GameClient()->m_Snap.m_aCharacters[ClientId].m_Cur);
+		if(GameClient()->m_Snap.m_aCharacters[ClientId].m_HasExtendedData)
+			SnapCore.ReadDDNet(&GameClient()->m_Snap.m_aCharacters[ClientId].m_ExtendedData);
+		SnapCore.m_ActiveWeapon = GameClient()->m_Snap.m_aCharacters[ClientId].m_Cur.m_Weapon;
+		GameClient()->m_aClients[ClientId].m_Predicted = SnapCore;
+		GameClient()->m_aClients[ClientId].m_PrevPredicted = SnapCore;
+		GameClient()->m_aClients[ClientId].m_RegularPredicted = SnapCore;
+	}
+}
+
+void CFastPractice::CaptureCopiedWorldSnapshot()
+{
+	m_aCopiedWorldPlayer.fill(false);
+	m_NumCopiedWorldPlayers = 0;
+	for(auto &Anchor : m_aCopiedWorldAnchors)
+		Anchor = {};
+
+	if(m_EnableLocalClientId < 0 || m_EnableLocalClientId >= MAX_CLIENTS)
+		return;
+
+	const int SrcTick = GameClient()->m_GameWorld.GameTick();
+	for(CCharacter *pSrcChar = (CCharacter *)GameClient()->m_GameWorld.FindFirst(CGameWorld::ENTTYPE_CHARACTER); pSrcChar; pSrcChar = (CCharacter *)pSrcChar->TypeNext())
+	{
+		const int Cid = pSrcChar->GetCid();
+		if(Cid < 0 || Cid >= MAX_CLIENTS || Cid == m_EnableLocalClientId || Cid == m_EnableDummyClientId)
+			continue;
+		if(!GameClient()->m_aClients[Cid].m_Active || !GameClient()->m_Snap.m_apPlayerInfos[Cid])
+			continue;
+		if(!GameClient()->m_Teams.SameTeam(m_EnableLocalClientId, Cid))
+			continue;
+		if(m_aCopiedWorldPlayer[Cid] || m_NumCopiedWorldPlayers >= MAX_CLIENTS)
+			continue;
+
+		SCopiedWorldAnchor &Entry = m_aCopiedWorldAnchors[Cid];
+		Entry.m_Valid = true;
+		Entry.m_Anchor.m_Valid = true;
+		Entry.m_Anchor.m_ClientId = Cid;
+		if(GameClient()->m_Snap.m_aCharacters[Cid].m_Active)
+		{
+			Entry.m_Anchor.m_Char = GameClient()->m_Snap.m_aCharacters[Cid].m_Cur;
+			Entry.m_Anchor.m_HasDDNet = GameClient()->m_Snap.m_aCharacters[Cid].m_HasExtendedData;
+			if(Entry.m_Anchor.m_HasDDNet)
+				Entry.m_Anchor.m_DDNet = GameClient()->m_Snap.m_aCharacters[Cid].m_ExtendedData;
+		}
+		else
+		{
+			Entry.m_Anchor.m_HasDDNet = false;
+			pSrcChar->GetCore().Write(&Entry.m_Anchor.m_Char);
+		}
+
+		CaptureSavedCharFromWorld(GameClient()->m_GameWorld, Cid, SrcTick, Entry.m_Saved);
+
+		// Preserve freeze state from server DDNet snapshot even if cl_predict_freeze is 0
+		if(Entry.m_Anchor.m_HasDDNet && Entry.m_Anchor.m_DDNet.m_FreezeEnd != 0)
+		{
+			if(Entry.m_Anchor.m_DDNet.m_FreezeEnd == -1)
+			{
+				Entry.m_Saved.m_Core.m_DeepFrozen = true;
+				Entry.m_Saved.m_EndlessFreeze = true;
+			}
+			else if(Entry.m_Anchor.m_DDNet.m_FreezeEnd > SrcTick && Entry.m_Saved.m_FreezeTime <= 0)
+			{
+				const int Remaining = std::max(1, Entry.m_Anchor.m_DDNet.m_FreezeEnd - SrcTick);
+				Entry.m_Saved.m_FreezeTime = Remaining;
+				Entry.m_Saved.m_FreezeEndDelta = Remaining;
+				Entry.m_Saved.m_FreezeStartDelta = 0;
+			}
+		}
+
+		if(Entry.m_Anchor.m_HasDDNet && (Entry.m_Anchor.m_DDNet.m_TargetX != 0 || Entry.m_Anchor.m_DDNet.m_TargetY != 0))
+		{
+			Entry.m_Saved.m_TargetX = Entry.m_Anchor.m_DDNet.m_TargetX;
+			Entry.m_Saved.m_TargetY = Entry.m_Anchor.m_DDNet.m_TargetY;
+		}
+		else
+		{
+			const float Angle = Entry.m_Anchor.m_Char.m_Angle / 256.0f;
+			Entry.m_Saved.m_TargetX = round_to_int(std::cos(Angle) * 256.0f);
+			Entry.m_Saved.m_TargetY = round_to_int(std::sin(Angle) * 256.0f);
+			if(Entry.m_Saved.m_TargetX == 0 && Entry.m_Saved.m_TargetY == 0)
+				Entry.m_Saved.m_TargetX = 1;
+		}
+
+		// Release initial hook on copied player so it doesn't hold onto live-world hooks
+		Entry.m_Saved.m_HookedPlayerId = -1;
+		Entry.m_Saved.m_Core.m_HookState = HOOK_IDLE;
+		Entry.m_Saved.m_Core.SetHookedPlayer(-1);
+		Entry.m_Saved.m_Core.m_AttachedPlayers.clear();
+		Entry.m_Saved.m_Core.m_HookPos = Entry.m_Saved.m_Core.m_Pos;
+
+		m_aCopiedWorldPlayer[Cid] = true;
+		m_aCopiedWorldIds[m_NumCopiedWorldPlayers++] = Cid;
+	}
+
+	m_HasCopiedWorldSnapshot = true;
+}
+
+bool CFastPractice::SpawnSingleCopiedPlayer(CGameWorld &World, const SCopiedWorldAnchor &Entry, int TargetTick) const
+{
+	if(!Entry.m_Valid || !Entry.m_Saved.m_Valid)
+		return false;
+	const int Cid = Entry.m_Saved.m_ClientId;
+	if(Cid < 0 || Cid >= MAX_CLIENTS)
+		return false;
+
+	if(CCharacter *pPrev = World.GetCharacterById(Cid))
+	{
+		World.ReleaseHooked(Cid);
+		pPrev->Destroy();
+	}
+
+	CNetObj_Character CharObj = Entry.m_Anchor.m_Char;
+	CNetObj_DDNetCharacter DDNetObj = Entry.m_Anchor.m_DDNet;
+	CCharacter *pChar = new CCharacter(&World, Cid, &CharObj, Entry.m_Anchor.m_HasDDNet ? &DDNetObj : nullptr);
+	World.InsertEntity(pChar, true);
+	pChar->m_IsLocal = false;
+
+	const SPracticeSavedChar &Saved = Entry.m_Saved;
+	CCharacterCore Core = Saved.m_Core;
+	Core.SetCoreWorld(nullptr, nullptr, nullptr);
+	Core.SetHookedPlayer(-1);
+	Core.m_AttachedPlayers.clear();
+	Core.m_FreezeStart = (Saved.m_FreezeTime > 0 || Core.m_DeepFrozen) ? std::max(0, TargetTick - Saved.m_FreezeStartDelta) : 0;
+	if(Saved.m_EndlessFreeze)
+		Core.m_FreezeEnd = -1;
+	else if(Saved.m_FreezeEndDelta > 0)
+		Core.m_FreezeEnd = TargetTick + Saved.m_FreezeEndDelta;
+	else if(Saved.m_FreezeTime > 0)
+		Core.m_FreezeEnd = TargetTick + Saved.m_FreezeTime;
+	else
+		Core.m_FreezeEnd = 0;
+
+	if(Core.m_aWeapons[WEAPON_NINJA].m_Got && Saved.m_NinjaActivationDelta > 0)
+		Core.m_Ninja.m_ActivationTick = std::max(0, TargetTick - Saved.m_NinjaActivationDelta);
+
+	pChar->SetCore(Core);
+	pChar->SetCoreWorld(&World);
+	pChar->SetSolo(Core.m_Solo);
+	pChar->SetSuper(Core.m_Super);
+	if(!Core.m_Super)
+		World.m_Teams.Team(Cid, Saved.m_Team);
+
+	pChar->m_GameTeam = Saved.m_GameTeam;
+	pChar->m_Pos = Saved.m_Pos;
+	pChar->m_PrevPos = Saved.m_PrevPos;
+	pChar->m_PrevPrevPos = Saved.m_PrevPrevPos;
+	pChar->m_FreezeTime = Saved.m_FreezeTime;
+	pChar->SetLastWeapon(Saved.m_LastWeapon);
+	pChar->m_TeleCheckpoint = Saved.m_TeleCheckpoint;
+	pChar->m_NinjaJetpack = Saved.m_NinjaJetpack;
+	pChar->m_LastRefillJumps = Saved.m_LastRefillJumps;
+	pChar->SetTuneZone(Saved.m_TuneZone);
+	pChar->m_CanMoveInFreeze = false;
+	pChar->m_FrozenLastTick = false;
+	pChar->ResetHook();
+	SetCopiedNeutralInput(pChar, Saved.m_TargetX, Saved.m_TargetY);
+	return true;
+}
+
+void CFastPractice::SpawnCopiedWorldFromAnchors(CGameWorld &World, int TargetTick)
+{
+	for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+	{
+		const int Cid = m_aCopiedWorldIds[i];
+		if(Cid < 0 || Cid >= MAX_CLIENTS)
+			continue;
+		if(!GameClient()->m_aClients[Cid].m_Active || !GameClient()->m_Snap.m_apPlayerInfos[Cid])
+			continue;
+		if(SpawnSingleCopiedPlayer(World, m_aCopiedWorldAnchors[Cid], TargetTick))
+		{
+			const CCharacter *pChar = World.GetCharacterById(Cid);
+			m_aFreezeSkinTicks[Cid] = (pChar && pChar->Core()->m_FreezeEnd != 0) ? FREEZE_SKIN_DEBOUNCE_TICKS : 0;
+		}
+	}
+}
+
+void CFastPractice::RespawnCopiedPlayerToAnchor(int ClientId, int Tick)
+{
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+		return;
+	const SCopiedWorldAnchor &Entry = m_aCopiedWorldAnchors[ClientId];
+	if(!Entry.m_Valid)
+		return;
+	if(const CCharacter *pOld = m_PracticeWorld.GetCharacterById(ClientId))
+	{
+		if(!GameClient()->m_SuppressEvents)
+			GameClient()->m_Effects.PlayerSpawn(pOld->Core()->m_Pos, 1.0f, 0.6f);
+	}
+	m_PracticeWorld.ReleaseHooked(ClientId);
+	if(SpawnSingleCopiedPlayer(m_PracticeWorld, Entry, Tick))
+	{
+		if(CCharacter *pRespawned = m_PracticeWorld.GetCharacterById(ClientId))
+		{
+			m_aFreezeSkinTicks[ClientId] = pRespawned->Core()->m_FreezeEnd != 0 ? FREEZE_SKIN_DEBOUNCE_TICKS : 0;
+			m_aLastAttackTick[ClientId] = pRespawned->GetAttackTick();
+		}
+	}
+}
+
+void CFastPractice::DropCopiedWorldPlayer(int ClientId)
+{
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS || !m_aCopiedWorldPlayer[ClientId])
+		return;
+
+	m_aCopiedWorldPlayer[ClientId] = false;
+	m_aCopiedWorldAnchors[ClientId] = {};
+	for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+	{
+		if(m_aCopiedWorldIds[i] == ClientId)
+		{
+			for(int j = i; j < m_NumCopiedWorldPlayers - 1; j++)
+				m_aCopiedWorldIds[j] = m_aCopiedWorldIds[j + 1];
+			m_NumCopiedWorldPlayers--;
+			break;
+		}
+	}
+
+	auto RemoveFromWorld = [&](CGameWorld &World) {
+		if(CCharacter *pChar = World.GetCharacterById(ClientId))
+		{
+			World.ReleaseHooked(ClientId);
+			pChar->Destroy();
+		}
+	};
+	RemoveFromWorld(m_PracticeWorld);
+	RemoveFromWorld(m_PracticePrevWorld);
+	RemoveFromWorld(m_FastOverrunWorld);
+
+	m_aFastRenderValid[ClientId] = false;
+	m_aPublishedValid[ClientId] = false;
+	m_aFreezeSkinTicks[ClientId] = 0;
+	m_aLastAttackTick[ClientId] = -1;
+	m_aLastEventTick[ClientId] = -1;
+	RestoreClientFromServerSnapshot(ClientId);
+}
+
+void CFastPractice::ClearCopiedWorld(bool RestoreFromServer)
+{
+	for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+	{
+		const int Cid = m_aCopiedWorldIds[i];
+		if(Cid < 0 || Cid >= MAX_CLIENTS)
+			continue;
+
+		auto RemoveFromWorld = [&](CGameWorld &World) {
+			if(CCharacter *pChar = World.GetCharacterById(Cid))
+			{
+				World.ReleaseHooked(Cid);
+				pChar->Destroy();
+			}
+		};
+		RemoveFromWorld(m_PracticeWorld);
+		RemoveFromWorld(m_PracticePrevWorld);
+		RemoveFromWorld(m_FastOverrunWorld);
+
+		m_aCopiedWorldPlayer[Cid] = false;
+		m_aCopiedWorldAnchors[Cid] = {};
+		m_aFastRenderValid[Cid] = false;
+		m_aPublishedValid[Cid] = false;
+		m_aFreezeSkinTicks[Cid] = 0;
+		m_aLastAttackTick[Cid] = -1;
+		m_aLastEventTick[Cid] = -1;
+		if(RestoreFromServer)
+			RestoreClientFromServerSnapshot(Cid);
+	}
+	m_NumCopiedWorldPlayers = 0;
+	m_HasCopiedWorldSnapshot = false;
+	m_CopyWorldActive = false;
+}
+
+void CFastPractice::RefreshCopiedWorld()
+{
+	if(!m_Enabled)
+	{
+		EchoPractice("enable Fast Practice first");
+		return;
+	}
+	g_Config.m_AcFastPracticeCopyWorld = 1;
+	ApplyCopyWorldToggle(true, true);
+}
+
+void CFastPractice::ApplyCopyWorldToggle(bool Enable, bool EchoStatus)
+{
+	if(!m_Enabled)
+		return;
+
+	ClearCopiedWorld(true);
+	if(Enable)
+	{
+		m_CopyWorldActive = true;
+		CaptureCopiedWorldSnapshot();
+		const int Tick = m_PracticeWorld.GameTick();
+		SpawnCopiedWorldFromAnchors(m_PracticeWorld, Tick);
+		SyncPracticeWorldConfig(m_PracticeWorld);
+		for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+		{
+			const int Cid = m_aCopiedWorldIds[i];
+			SeedPredictionHistoryForClient(Cid);
+			if(CCharacter *pChar = m_PracticeWorld.GetCharacterById(Cid))
+				m_aLastAttackTick[Cid] = pChar->GetAttackTick();
+		}
+		SyncPracticePrevWorld();
+		PublishParticipantCores(m_EnableLocalClientId, m_EnableDummyClientId);
+		if(EchoStatus)
+			EchoPractice("copy world enabled (%d player(s) copied)", m_NumCopiedWorldPlayers);
+	}
+	else
+	{
+		SyncPracticeWorldConfig(m_PracticeWorld);
+		SyncPracticePrevWorld();
+		PublishParticipantCores(m_EnableLocalClientId, m_EnableDummyClientId);
+		if(EchoStatus)
+			EchoPractice("copy world disabled");
+	}
+}
+
 void CFastPractice::Enable()
 {
 	if(m_Enabled || !CanEnable())
@@ -1643,6 +2050,12 @@ void CFastPractice::Enable()
 	// Capture server-locked fire/weapon counters before neutralizing controls
 	m_aHasServerLockedTargets.fill(false);
 	CaptureServerLockedTargets();
+
+	m_EnableLocalTeam = GameClient()->m_Teams.Team(m_EnableLocalClientId);
+	m_EnableDummyTeam = m_EnableDummyClientId >= 0 ? GameClient()->m_Teams.Team(m_EnableDummyClientId) : TEAM_FLOCK;
+	m_CopyWorldActive = (g_Config.m_AcFastPracticeCopyWorld != 0);
+	if(m_CopyWorldActive)
+		CaptureCopiedWorldSnapshot();
 
 	if(!Rebuild())
 	{
@@ -1684,6 +2097,9 @@ void CFastPractice::Disable()
 
 	const int LocalClientId = m_EnableLocalClientId;
 	const int DummyClientId = m_EnableDummyClientId;
+
+	for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+		RestoreClientFromServerSnapshot(m_aCopiedWorldIds[i]);
 
 	for(const int ClientId : {LocalClientId, DummyClientId})
 	{
@@ -1795,6 +2211,16 @@ void CFastPractice::ResetPracticeToAnchor()
 
 	m_PracticeWorld.m_GameTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	m_aFreezeSkinTicks.fill(0);
+	if(m_CopyWorldActive)
+	{
+		for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+		{
+			const int Cid = m_aCopiedWorldIds[i];
+			if(Cid >= 0 && Cid < MAX_CLIENTS)
+				if(const CCharacter *pCopied = m_PracticeWorld.GetCharacterById(Cid))
+					m_aFreezeSkinTicks[Cid] = pCopied->Core()->m_FreezeEnd != 0 ? FREEZE_SKIN_DEBOUNCE_TICKS : 0;
+		}
+	}
 	ResetAttackTickHistory();
 	if(CCharacter *pMain = m_PracticeWorld.GetCharacterById(m_EnableLocalClientId))
 		TrackSafeRescuePosition(m_EnableLocalClientId, pMain);
@@ -2086,36 +2512,46 @@ void CFastPractice::FillRenderCharacter(CCharacter *pChar, CNetObj_Character &Ou
 		Out.m_Emote = EMOTE_PAIN;
 	else if(pChar->m_FreezeTime > 0 || pChar->Core()->m_FreezeEnd != 0 || pChar->Core()->m_LiveFrozen)
 		Out.m_Emote = EMOTE_BLINK;
+	else if(IsCopiedWorldPlayer(ClientId))
+		Out.m_Emote = EMOTE_NORMAL;
 	else
 		Out.m_Emote = SnapEmote;
 }
 
+void CFastPractice::SeedPredictionHistoryForClient(int ClientId)
+{
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+		return;
+	CCharacter *pChar = m_PracticeWorld.GetCharacterById(ClientId);
+	if(!pChar)
+		return;
+	const int BaseTick = m_PracticeWorld.GameTick();
+	for(int i = 0; i < 200; i++)
+	{
+		const int Tick = BaseTick - i;
+		if(Tick < 0)
+			break;
+		GameClient()->m_aClients[ClientId].m_aPredPos[Tick % 200] = pChar->Core()->m_Pos;
+		GameClient()->m_aClients[ClientId].m_aPredVel[Tick % 200] = pChar->Core()->m_Vel;
+		GameClient()->m_aClients[ClientId].m_aPredHookPos[Tick % 200] = pChar->Core()->m_HookPos;
+		GameClient()->m_aClients[ClientId].m_aPredHookState[Tick % 200] = pChar->Core()->m_HookState;
+		GameClient()->m_aClients[ClientId].m_aPredHookedPlayer[Tick % 200] = pChar->Core()->HookedPlayer();
+		GameClient()->m_aClients[ClientId].m_aPredTick[Tick % 200] = Tick;
+		GameClient()->m_aClients[ClientId].m_aPredFrozen[Tick % 200] = (pChar->m_FreezeTime > 0) ? 1 : 0;
+		GameClient()->m_aClients[ClientId].m_FirstPredFreezeTick = -1;
+		if(i == 0)
+			GameClient()->m_aClients[ClientId].m_MaxPredTick = Tick;
+	}
+}
+
 void CFastPractice::SeedPredictionHistory()
 {
-	const int BaseTick = m_PracticeWorld.GameTick();
-	for(const int ClientId : {m_EnableLocalClientId, m_EnableDummyClientId})
+	SeedPredictionHistoryForClient(m_EnableLocalClientId);
+	SeedPredictionHistoryForClient(m_EnableDummyClientId);
+	if(m_CopyWorldActive)
 	{
-		if(ClientId < 0 || ClientId >= MAX_CLIENTS)
-			continue;
-		CCharacter *pChar = m_PracticeWorld.GetCharacterById(ClientId);
-		if(!pChar)
-			continue;
-		for(int i = 0; i < 200; i++)
-		{
-			const int Tick = BaseTick - i;
-			if(Tick < 0)
-				break;
-			GameClient()->m_aClients[ClientId].m_aPredPos[Tick % 200] = pChar->Core()->m_Pos;
-			GameClient()->m_aClients[ClientId].m_aPredVel[Tick % 200] = pChar->Core()->m_Vel;
-			GameClient()->m_aClients[ClientId].m_aPredHookPos[Tick % 200] = pChar->Core()->m_HookPos;
-			GameClient()->m_aClients[ClientId].m_aPredHookState[Tick % 200] = pChar->Core()->m_HookState;
-			GameClient()->m_aClients[ClientId].m_aPredHookedPlayer[Tick % 200] = pChar->Core()->HookedPlayer();
-			GameClient()->m_aClients[ClientId].m_aPredTick[Tick % 200] = Tick;
-			GameClient()->m_aClients[ClientId].m_aPredFrozen[Tick % 200] = (pChar->m_FreezeTime > 0) ? 1 : 0;
-			GameClient()->m_aClients[ClientId].m_FirstPredFreezeTick = -1;
-			if(i == 0)
-				GameClient()->m_aClients[ClientId].m_MaxPredTick = Tick;
-		}
+		for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+			SeedPredictionHistoryForClient(m_aCopiedWorldIds[i]);
 	}
 }
 
@@ -2147,11 +2583,9 @@ void CFastPractice::CacheRegularPredictedCore(int ClientId, const CCharacterCore
 void CFastPractice::RepublishCachedCores() const
 {
 	const int ControlledId = ControlledPracticeId();
-	const int aIds[] = {m_EnableLocalClientId, m_EnableDummyClientId};
-	for(const int ClientId : aIds)
-	{
+	const auto RepublishOne = [&](int ClientId) {
 		if(ClientId < 0 || ClientId >= MAX_CLIENTS || !m_aPublishedValid[ClientId])
-			continue;
+			return;
 		CGameClient::CClientData &ClientData = GameClient()->m_aClients[ClientId];
 		ClientData.m_Predicted = m_aPublishedPredicted[ClientId];
 		ClientData.m_PrevPredicted = m_aPublishedPrevPredicted[ClientId];
@@ -2163,21 +2597,36 @@ void CFastPractice::RepublishCachedCores() const
 			GameClient()->m_PredictedChar = m_aPublishedPredicted[ClientId];
 			GameClient()->m_PredictedPrevChar = m_aPublishedPrevPredicted[ClientId];
 		}
+	};
+
+	RepublishOne(m_EnableLocalClientId);
+	RepublishOne(m_EnableDummyClientId);
+	if(m_CopyWorldActive)
+	{
+		for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+			RepublishOne(m_aCopiedWorldIds[i]);
 	}
 }
 
 void CFastPractice::PublishParticipantCores(int LocalClientId, int DummyClientId)
 {
-	for(const int ClientId : {LocalClientId, DummyClientId})
-	{
+	const auto PublishOne = [&](int ClientId) {
 		if(ClientId < 0 || ClientId >= MAX_CLIENTS)
-			continue;
+			return;
 		if(CCharacter *pChar = m_PracticeWorld.GetCharacterById(ClientId))
 		{
 			CachePredictedCore(ClientId, pChar->GetCore());
 			CachePrevPredictedCore(ClientId, pChar->GetCore());
 			CacheRegularPredictedCore(ClientId, pChar->GetCore());
 		}
+	};
+
+	PublishOne(LocalClientId);
+	PublishOne(DummyClientId);
+	if(m_CopyWorldActive)
+	{
+		for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+			PublishOne(m_aCopiedWorldIds[i]);
 	}
 	RepublishCachedCores();
 }
@@ -2185,14 +2634,12 @@ void CFastPractice::PublishParticipantCores(int LocalClientId, int DummyClientId
 void CFastPractice::StorePredictionState(int Tick, int FinalTickRegular, int FinalTickMove, int FinalTickSelf)
 {
 	FinalTickMove = std::min(FinalTickSelf, FinalTickMove);
-	const int aIds[] = {m_EnableLocalClientId, m_EnableDummyClientId};
-	for(const int ClientId : aIds)
-	{
+	const auto StoreOne = [&](int ClientId) {
 		if(ClientId < 0 || ClientId >= MAX_CLIENTS)
-			continue;
+			return;
 		CCharacter *pChar = m_PracticeWorld.GetCharacterById(ClientId);
 		if(!pChar)
-			continue;
+			return;
 
 		if(Tick == FinalTickMove || Tick == FinalTickRegular)
 			CachePredictedCore(ClientId, pChar->GetCore());
@@ -2225,6 +2672,14 @@ void CFastPractice::StorePredictionState(int Tick, int FinalTickRegular, int Fin
 			FillRenderCharacter(pChar, m_aFastRenderCur[ClientId]);
 			m_aFastRenderValid[ClientId] = true;
 		}
+	};
+
+	StoreOne(m_EnableLocalClientId);
+	StoreOne(m_EnableDummyClientId);
+	if(m_CopyWorldActive)
+	{
+		for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+			StoreOne(m_aCopiedWorldIds[i]);
 	}
 }
 
@@ -2490,29 +2945,41 @@ void CFastPractice::TickPracticeWorld()
 		if(Tick == FinalTickRegular)
 		{
 			SyncPracticePrevWorld();
-			for(const int ClientId : aParticipantIds)
-			{
+			const auto CachePrev = [&](int ClientId) {
 				if(ClientId < 0 || ClientId >= MAX_CLIENTS)
-					continue;
+					return;
 				if(CCharacter *pChar = m_PracticeWorld.GetCharacterById(ClientId))
 				{
 					CachePrevPredictedCore(ClientId, pChar->GetCore());
 					FillRenderCharacter(pChar, m_aFastRenderPrev[ClientId]);
 				}
+			};
+			for(const int ClientId : aParticipantIds)
+				CachePrev(ClientId);
+			if(m_CopyWorldActive)
+			{
+				for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+					CachePrev(m_aCopiedWorldIds[i]);
 			}
 		}
 
 		if(Tick > FinalTickRegular && Tick <= FinalTickMove)
 		{
-			for(const int ClientId : aParticipantIds)
-			{
+			const auto CachePrev = [&](int ClientId) {
 				if(ClientId < 0 || ClientId >= MAX_CLIENTS)
-					continue;
+					return;
 				if(CCharacter *pChar = m_PracticeWorld.GetCharacterById(ClientId))
 				{
 					CachePrevPredictedCore(ClientId, pChar->GetCore());
 					FillRenderCharacter(pChar, m_aFastRenderPrev[ClientId]);
 				}
+			};
+			for(const int ClientId : aParticipantIds)
+				CachePrev(ClientId);
+			if(m_CopyWorldActive)
+			{
+				for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+					CachePrev(m_aCopiedWorldIds[i]);
 			}
 		}
 
@@ -2622,17 +3089,28 @@ void CFastPractice::TickPracticeWorld()
 		ApplyStaticPickups(m_PracticeWorld, pLocalChar);
 		if(pDummyChar)
 			ApplyStaticPickups(m_PracticeWorld, pDummyChar);
+		if(m_CopyWorldActive)
+		{
+			for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+			{
+				const int Cid = m_aCopiedWorldIds[i];
+				if(CCharacter *pCopied = m_PracticeWorld.GetCharacterById(Cid))
+				{
+					pCopied->m_CanMoveInFreeze = false;
+					ApplyStaticPickups(m_PracticeWorld, pCopied);
+				}
+			}
+		}
 
 		m_PracticeWorld.Tick();
 		m_PracticeWorld.m_WorldConfig.m_PredictEvents = PredictEvents;
 
-		for(const int ClientId : aParticipantIds)
-		{
+		const auto HandleTeleported = [&](int ClientId) {
 			if(ClientId < 0 || ClientId >= MAX_CLIENTS)
-				continue;
+				return;
 			CCharacter *pChar = m_PracticeWorld.GetCharacterById(ClientId);
 			if(!pChar || !pChar->m_TeleportedThisTick)
-				continue;
+				return;
 
 			const vec2 ArrivalPos = pChar->m_PrevPos;
 			if(Tick == FinalTickRegular || (Tick > FinalTickRegular && Tick <= FinalTickMove))
@@ -2659,6 +3137,13 @@ void CFastPractice::TickPracticeWorld()
 					ClientData.m_aPredHookedPlayer[PrevSlot] = pChar->Core()->HookedPlayer();
 				}
 			}
+		};
+		for(const int ClientId : aParticipantIds)
+			HandleTeleported(ClientId);
+		if(m_CopyWorldActive)
+		{
+			for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+				HandleTeleported(m_aCopiedWorldIds[i]);
 		}
 
 		if(Tick == FinalTickRegular)
@@ -2711,6 +3196,26 @@ void CFastPractice::TickPracticeWorld()
 			ResetIfDead(LocalClientId, pLocalChar);
 			if(pDummyChar)
 				ResetIfDead(DummyClientId, pDummyChar);
+			if(m_CopyWorldActive)
+			{
+				for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+				{
+					const int Cid = m_aCopiedWorldIds[i];
+					CCharacter *pCopied = m_PracticeWorld.GetCharacterById(Cid);
+					if(!pCopied || !IsDeathTile(pCopied))
+						continue;
+					if(!pCopied->IsSuper() && !pCopied->Core()->m_Invincible && Collision())
+					{
+						const int TeleIdx = Collision()->GetPureMapIndex(pCopied->Core()->m_Pos);
+						if(Collision()->IsTeleport(TeleIdx) > 0 || Collision()->IsEvilTeleport(TeleIdx) > 0 ||
+							Collision()->IsCheckTeleport(TeleIdx) || Collision()->IsCheckEvilTeleport(TeleIdx))
+						{
+							continue;
+						}
+					}
+					RespawnCopiedPlayerToAnchor(Cid, Tick);
+				}
+			}
 			pLocalChar = m_PracticeWorld.GetCharacterById(LocalClientId);
 			pDummyChar = (m_RequireDummy && DummyClientId >= 0) ? m_PracticeWorld.GetCharacterById(DummyClientId) : nullptr;
 
@@ -2828,6 +3333,10 @@ void CFastPractice::SyncFromPrediction()
 			return;
 		}
 	}
+
+	const bool WantCopyWorld = g_Config.m_AcFastPracticeCopyWorld != 0;
+	if(WantCopyWorld != m_CopyWorldActive)
+		ApplyCopyWorldToggle(WantCopyWorld, false);
 
 	auto &Pending = m_aPracticeCommandState[LocalClientId];
 	const bool HasPendingTeleport = Pending.m_HasPendingTeleport;
@@ -2952,6 +3461,16 @@ void CFastPractice::OnNewSnapshot()
 
 	if(m_RequireDummy && (!Client()->DummyConnected() || m_EnableDummyClientId < 0 || !GameClient()->m_aClients[m_EnableDummyClientId].m_Active))
 		DropPracticeDummy();
+
+	if(m_CopyWorldActive)
+	{
+		for(int i = m_NumCopiedWorldPlayers - 1; i >= 0; i--)
+		{
+			const int Cid = m_aCopiedWorldIds[i];
+			if(Cid < 0 || Cid >= MAX_CLIENTS || !GameClient()->m_aClients[Cid].m_Active || !GameClient()->m_Snap.m_apPlayerInfos[Cid])
+				DropCopiedWorldPlayer(Cid);
+		}
+	}
 
 	const int ControlledId = ControlledPracticeId();
 	if(ControlledId < 0 || IsRealSpectatorTeam(ControlledId))
@@ -3426,12 +3945,13 @@ void CFastPractice::TrackSafeRescuePosition(int ClientId, CCharacter *pChar)
 	State.m_RescueAutoPos = Pos;
 }
 
-void CFastPractice::CaptureSavedChar(int ClientId, int SaveTick, SPracticeSavedChar &Out) const
+void CFastPractice::CaptureSavedCharFromWorld(const CGameWorld &World, int ClientId, int SaveTick, SPracticeSavedChar &Out) const
 {
 	Out = {};
 	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
 		return;
-	CCharacter *pChar = const_cast<CFastPractice *>(this)->m_PracticeWorld.GetCharacterById(ClientId);
+	auto &MutableWorld = const_cast<CGameWorld &>(World);
+	CCharacter *pChar = MutableWorld.GetCharacterById(ClientId);
 	if(!pChar)
 		return;
 
@@ -3455,10 +3975,21 @@ void CFastPractice::CaptureSavedChar(int ClientId, int SaveTick, SPracticeSavedC
 	Out.m_NinjaJetpack = pChar->m_NinjaJetpack;
 	Out.m_LastRefillJumps = pChar->m_LastRefillJumps;
 	Out.m_TuneZone = pChar->GetPureTuneZone();
-	Out.m_InvincibleAddedEndlessJump = m_aPracticeCommandState[ClientId].m_InvincibleAddedEndlessJump;
+	Out.m_InvincibleAddedEndlessJump = (&World == &m_PracticeWorld) ? m_aPracticeCommandState[ClientId].m_InvincibleAddedEndlessJump : false;
 	Out.m_RaceStarted = m_aPracticeRaceState[ClientId].m_StartTick >= 0;
 	Out.m_RaceStartDelta = Out.m_RaceStarted ? (SaveTick - m_aPracticeRaceState[ClientId].m_StartTick) : 0;
 	Out.m_RaceFinished = m_aPracticeRaceState[ClientId].m_Finished;
+	Out.m_Team = MutableWorld.m_Teams.Team(ClientId);
+	Out.m_GameTeam = pChar->m_GameTeam;
+	Out.m_TargetX = pChar->LatestInput()->m_TargetX;
+	Out.m_TargetY = pChar->LatestInput()->m_TargetY;
+	if(Out.m_TargetX == 0 && Out.m_TargetY == 0)
+		Out.m_TargetX = 1;
+}
+
+void CFastPractice::CaptureSavedChar(int ClientId, int SaveTick, SPracticeSavedChar &Out) const
+{
+	CaptureSavedCharFromWorld(m_PracticeWorld, ClientId, SaveTick, Out);
 }
 
 bool CFastPractice::RestoreSavedChar(const SPracticeSavedChar &Saved, int LoadTick)
@@ -3485,12 +4016,23 @@ bool CFastPractice::RestoreSavedChar(const SPracticeSavedChar &Saved, int LoadTi
 	if(Core.m_aWeapons[WEAPON_NINJA].m_Got && Saved.m_NinjaActivationDelta > 0)
 		Core.m_Ninja.m_ActivationTick = std::max(0, LoadTick - Saved.m_NinjaActivationDelta);
 
+	const bool IsCopied = IsCopiedWorldPlayer(Saved.m_ClientId);
 	pChar->SetCore(Core);
 	pChar->SetCoreWorld(&m_PracticeWorld);
 	pChar->SetSolo(Core.m_Solo);
 	pChar->SetSuper(Core.m_Super);
 	if(!Core.m_Super)
-		m_PracticeWorld.m_Teams.Team(Saved.m_ClientId, GameClient()->m_Teams.Team(Saved.m_ClientId));
+	{
+		if(m_CopyWorldActive)
+			m_PracticeWorld.m_Teams.Team(Saved.m_ClientId, Saved.m_Team);
+		else
+			m_PracticeWorld.m_Teams.Team(Saved.m_ClientId, GameClient()->m_Teams.Team(Saved.m_ClientId));
+	}
+	if(IsCopied)
+	{
+		pChar->m_IsLocal = false;
+		pChar->m_GameTeam = Saved.m_GameTeam;
+	}
 
 	pChar->m_Pos = Saved.m_Pos;
 	pChar->m_PrevPos = Saved.m_PrevPos;
@@ -3511,12 +4053,19 @@ bool CFastPractice::RestoreSavedChar(const SPracticeSavedChar &Saved, int LoadTi
 
 	EnsureActiveWeaponIsValid(pChar);
 
-	CNetObj_PlayerInput NeutralInput = {};
-	BuildLiveInputByConn(NeutralInput, ConnectionForClientId(Saved.m_ClientId));
-	NeutralizeInput(NeutralInput);
-	NeutralInput.m_Fire = ReleasedFireState(NeutralInput.m_Fire);
-	pChar->SetInput(&NeutralInput);
-	pChar->ResetInput();
+	if(IsCopied)
+	{
+		SetCopiedNeutralInput(pChar, Saved.m_TargetX, Saved.m_TargetY);
+	}
+	else
+	{
+		CNetObj_PlayerInput NeutralInput = {};
+		BuildLiveInputByConn(NeutralInput, ConnectionForClientId(Saved.m_ClientId));
+		NeutralizeInput(NeutralInput);
+		NeutralInput.m_Fire = ReleasedFireState(NeutralInput.m_Fire);
+		pChar->SetInput(&NeutralInput);
+		pChar->ResetInput();
+	}
 	return true;
 }
 
@@ -3535,6 +4084,17 @@ bool CFastPractice::ExecutePracticeSaveCommand(int LocalClientId, int DummyClien
 	CaptureSavedChar(m_EnableLocalClientId, SaveTick, Slot.m_Main);
 	if(m_RequireDummy && m_EnableDummyClientId >= 0)
 		CaptureSavedChar(m_EnableDummyClientId, SaveTick, Slot.m_Dummy);
+	if(m_CopyWorldActive)
+	{
+		Slot.m_vCopiedChars.reserve(m_NumCopiedWorldPlayers);
+		for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+		{
+			SPracticeSavedChar SavedCopied;
+			CaptureSavedChar(m_aCopiedWorldIds[i], SaveTick, SavedCopied);
+			if(SavedCopied.m_Valid)
+				Slot.m_vCopiedChars.push_back(std::move(SavedCopied));
+		}
+	}
 	Slot.m_vSwitchers = m_PracticeWorld.Switchers();
 
 	if(!Slot.m_Main.m_Valid)
@@ -3625,6 +4185,11 @@ bool CFastPractice::ExecutePracticeLoadCommand(int LocalClientId, int DummyClien
 	m_PracticeWorld.ReleaseHooked(m_EnableLocalClientId);
 	if(m_EnableDummyClientId >= 0)
 		m_PracticeWorld.ReleaseHooked(m_EnableDummyClientId);
+	if(m_CopyWorldActive)
+	{
+		for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+			m_PracticeWorld.ReleaseHooked(m_aCopiedWorldIds[i]);
+	}
 
 	if(!pSlot->m_vSwitchers.empty())
 	{
@@ -3646,6 +4211,17 @@ bool CFastPractice::ExecutePracticeLoadCommand(int LocalClientId, int DummyClien
 	RestoreSavedChar(pSlot->m_Main, LoadTick);
 	if(m_RequireDummy && m_EnableDummyClientId >= 0 && pSlot->m_Dummy.m_Valid)
 		RestoreSavedChar(pSlot->m_Dummy, LoadTick);
+	if(m_CopyWorldActive)
+	{
+		for(const auto &SavedCopied : pSlot->m_vCopiedChars)
+		{
+			if(!SavedCopied.m_Valid || !IsCopiedWorldPlayer(SavedCopied.m_ClientId))
+				continue;
+			if(!m_PracticeWorld.GetCharacterById(SavedCopied.m_ClientId))
+				SpawnSingleCopiedPlayer(m_PracticeWorld, m_aCopiedWorldAnchors[SavedCopied.m_ClientId], LoadTick);
+			RestoreSavedChar(SavedCopied, LoadTick);
+		}
+	}
 
 	auto RelinkHook = [&](const SPracticeSavedChar &Saved) {
 		if(!Saved.m_Valid)
@@ -3668,6 +4244,14 @@ bool CFastPractice::ExecutePracticeLoadCommand(int LocalClientId, int DummyClien
 	RelinkHook(pSlot->m_Main);
 	if(m_RequireDummy && pSlot->m_Dummy.m_Valid)
 		RelinkHook(pSlot->m_Dummy);
+	if(m_CopyWorldActive)
+	{
+		for(const auto &SavedCopied : pSlot->m_vCopiedChars)
+		{
+			if(SavedCopied.m_Valid && IsCopiedWorldPlayer(SavedCopied.m_ClientId))
+				RelinkHook(SavedCopied);
+		}
+	}
 
 	if(CCharacter *pControlled = m_PracticeWorld.GetCharacterById(LocalClientId))
 		SaveTeleportHistory(LocalClientId, OldControlledPos, pControlled->Core()->m_Pos);
@@ -3715,6 +4299,17 @@ void CFastPractice::FinishMutation(int LocalClientId, int DummyClientId, CCharac
 				m_aFreezeSkinTicks[ClientId] = 0;
 		}
 	}
+	if(m_CopyWorldActive)
+	{
+		for(int i = 0; i < m_NumCopiedWorldPlayers; i++)
+		{
+			const int Cid = m_aCopiedWorldIds[i];
+			if(Cid >= 0 && Cid < MAX_CLIENTS)
+				if(CCharacter *pCopied = m_PracticeWorld.GetCharacterById(Cid))
+					if(pCopied->Core()->m_FreezeEnd == 0)
+						m_aFreezeSkinTicks[Cid] = 0;
+		}
+	}
 
 	m_aFastRenderValid.fill(false);
 	m_SuppressFireOnNextPredictTick = true;
@@ -3740,7 +4335,7 @@ bool CFastPractice::ExecutePracticeMetaCommand(const std::string &Cmd)
 	}
 	if(Cmd == "practicecmdlist")
 	{
-		EchoPractice("commands: /save /load /saves /r /back /rescuemode /tp /teleport /tpxy /lasttp /tc /telecursor /totele /totelecp /solo /unsolo /deep /undeep /livefreeze /unlivefreeze /shotgun /grenade /laser /rifle /unshotgun /ungrenade /unlaser /unrifle /weapons /unweapons /addweapon /removeweapon /jetpack /unjetpack /infjump /uninfjump /setjumps /ninja /unninja /endless /unendless /invincible /collision /hookcollision /hitothers /fastinput /practice /unpractice");
+		EchoPractice("commands: /save /load /saves /r /back /rescuemode /tp /teleport /tpxy /lasttp /tc /telecursor /totele /totelecp /solo /unsolo /deep /undeep /livefreeze /unlivefreeze /shotgun /grenade /laser /rifle /unshotgun /ungrenade /unlaser /unrifle /weapons /unweapons /addweapon /removeweapon /jetpack /unjetpack /infjump /uninfjump /setjumps /ninja /unninja /endless /unendless /invincible /collision /hookcollision /hitothers /copyworld /fastinput /practice /unpractice");
 		return true;
 	}
 	if(Cmd == "kill")
@@ -3863,7 +4458,7 @@ bool CFastPractice::ExecutePracticeTeleportCommand(int LocalClientId, CCharacter
 				EchoPractice("no player with this name found");
 				return true;
 			}
-			if(IsPracticeParticipant(TargetId))
+			if(IsPracticeWorldPlayer(TargetId))
 			{
 				if(const CCharacter *pPracticeTarget = m_PracticeWorld.GetCharacterById(TargetId))
 				{
@@ -4246,6 +4841,36 @@ bool CFastPractice::ExecutePracticeCommand(int LocalClientId, int DummyClientId,
 		return true;
 	if(Cmd == "hitothers")
 		return ExecutePracticeHitOthersCommand(pChar, vArgs);
+	if(Cmd == "copyworld")
+	{
+		if(vArgs.size() <= 1)
+		{
+			const bool Enable = !m_CopyWorldActive;
+			g_Config.m_AcFastPracticeCopyWorld = Enable ? 1 : 0;
+			ApplyCopyWorldToggle(Enable, true);
+			return true;
+		}
+		const std::string Arg = LowercaseCopy(vArgs[1]);
+		if(Arg == "on" || Arg == "1" || Arg == "enable")
+		{
+			g_Config.m_AcFastPracticeCopyWorld = 1;
+			ApplyCopyWorldToggle(true, true);
+		}
+		else if(Arg == "off" || Arg == "0" || Arg == "disable")
+		{
+			g_Config.m_AcFastPracticeCopyWorld = 0;
+			ApplyCopyWorldToggle(false, true);
+		}
+		else if(Arg == "refresh" || Arg == "update" || Arg == "sync")
+		{
+			RefreshCopiedWorld();
+		}
+		else
+		{
+			EchoPractice("usage: /copyworld [on|off|refresh]");
+		}
+		return true;
+	}
 	if(Cmd == "fastinput" || Cmd == "fi")
 	{
 		if(vArgs.size() > 1)
@@ -4350,6 +4975,8 @@ void CFastPractice::OnConsoleInit()
 {
 	Console()->Register("fast_practice_toggle", "", CFGFLAG_CLIENT, ConFastPracticeToggle, this, "Toggle fast practice mode");
 	Console()->Register("ac_fast_practice_toggle", "", CFGFLAG_CLIENT, ConFastPracticeToggle, this, "Toggle fast practice mode (alias)");
+	Console()->Register("fast_practice_copy_world_toggle", "", CFGFLAG_CLIENT, ConFastPracticeCopyWorldToggle, this, "Toggle Copy World in Fast Practice");
+	Console()->Register("fast_practice_copy_world_refresh", "", CFGFLAG_CLIENT, ConFastPracticeCopyWorldRefresh, this, "Re-copy current team players into Fast Practice");
 }
 
 void CFastPractice::SendSpecOriginal()

@@ -2356,8 +2356,9 @@ void CHud::OnRender()
 			RenderDDRaceEffects();
 			if(GameClient()->m_FastPractice.Enabled() && g_Config.m_AcFastPracticeShowText)
 			{
-				const char *pTitle = "practice mode";
-				const char *pHint = "(you can use practice commands /tc /invincible)";
+				const bool CopyWorld = GameClient()->m_FastPractice.CopyWorldActive();
+				const char *pTitle = CopyWorld ? "practice mode (copy world)" : "practice mode";
+				const char *pHint = CopyWorld ? "(you can use /tc /invincible /copyworld /save /load)" : "(you can use practice commands /tc /invincible)";
 				TextRender()->Text(m_Width / 2.0f - TextRender()->TextWidth(6.5f, pTitle) / 2.0f, 3.0f, 6.5f, pTitle, -1.0f);
 				TextRender()->Text(m_Width / 2.0f - TextRender()->TextWidth(4.5f, pHint) / 2.0f, 11.0f, 4.5f, pHint, -1.0f);
 			}

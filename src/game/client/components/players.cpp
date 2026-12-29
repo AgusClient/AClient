@@ -793,22 +793,24 @@ void CPlayers::RenderHook(
 	// don't render hooks to not active character cores
 	const bool HookedPracticeParticipant = GameClient()->m_FastPractice.Active() &&
 					       in_range(HookedPlayer, MAX_CLIENTS - 1) &&
-					       GameClient()->m_FastPractice.IsPracticeParticipant(HookedPlayer);
+					       GameClient()->m_FastPractice.IsPracticeWorldPlayer(HookedPlayer);
 	if(HookedPlayer != -1 && !GameClient()->m_Snap.m_aCharacters[HookedPlayer].m_Active && !HookedPracticeParticipant)
 		return;
 
 	if(GameClient()->m_FastPractice.Enabled() && !GameClient()->m_Snap.m_SpecInfo.m_Active &&
-		ClientId >= 0 && !GameClient()->m_FastPractice.IsPracticeParticipant(ClientId) &&
+		ClientId >= 0 && !GameClient()->m_FastPractice.IsPracticeWorldPlayer(ClientId) &&
 		in_range(HookedPlayer, MAX_CLIENTS - 1) &&
-		GameClient()->m_FastPractice.IsPracticeParticipant(HookedPlayer))
+		GameClient()->m_FastPractice.IsPracticeWorldPlayer(HookedPlayer))
 		return;
 
 	if(ClientId >= 0)
 		Intra = GameClient()->m_aClients[ClientId].m_IsPredicted ? Client()->PredIntraGameTick(g_Config.m_ClDummy) : Client()->IntraGameTick(g_Config.m_ClDummy);
 
 	bool OtherTeam = GameClient()->IsOtherTeam(ClientId);
+	if(GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsCopiedWorldPlayer(ClientId))
+		OtherTeam = false;
 	float Alpha = (OtherTeam || ClientId < 0) ? g_Config.m_ClShowOthersAlpha / 100.0f : 1.0f;
-	if(ClientId >= 0 && GameClient()->m_FastPractice.Enabled() && !GameClient()->m_Snap.m_SpecInfo.m_Active && !GameClient()->m_FastPractice.IsPracticeParticipant(ClientId))
+	if(ClientId >= 0 && GameClient()->m_FastPractice.Enabled() && !GameClient()->m_Snap.m_SpecInfo.m_Active && !GameClient()->m_FastPractice.IsPracticeWorldPlayer(ClientId))
 		Alpha = std::min(Alpha, std::clamp(g_Config.m_AcFastPracticeGhostAlpha / 100.0f, 0.0f, 1.0f));
 
 	if(ClientId == -2) // ghost
@@ -833,8 +835,8 @@ void CPlayers::RenderHook(
 	if(in_range(HookedPlayer, MAX_CLIENTS - 1))
 	{
 		const bool HookTargetOutsidePractice = GameClient()->m_FastPractice.Enabled() &&
-						       GameClient()->m_FastPractice.IsPracticeParticipant(ClientId) &&
-						       !GameClient()->m_FastPractice.IsPracticeParticipant(HookedPlayer);
+						       GameClient()->m_FastPractice.IsPracticeWorldPlayer(ClientId) &&
+						       !GameClient()->m_FastPractice.IsPracticeWorldPlayer(HookedPlayer);
 		if(HookTargetOutsidePractice)
 			HookPos = mix(vec2(Prev.m_HookX, Prev.m_HookY), vec2(Player.m_HookX, Player.m_HookY), Intra);
 		else
@@ -930,7 +932,9 @@ void CPlayers::RenderPlayer(
 	Player = *pPlayerChar;
 
 	const bool Local = GameClient()->m_Snap.m_LocalClientId == ClientId;
-	const bool OtherTeam = GameClient()->IsOtherTeam(ClientId);
+	bool OtherTeam = GameClient()->IsOtherTeam(ClientId);
+	if(GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsCopiedWorldPlayer(ClientId))
+		OtherTeam = false;
 	const bool Spec = GameClient()->m_Snap.m_SpecInfo.m_Active;
 	const bool FrozenSwappingHide = ClientId >= 0 && GameClient()->m_aClients[ClientId].m_FreezeEnd > 0 && g_Config.m_TcHideFrozenGhosts && g_Config.m_TcSwapGhosts;
 
@@ -976,7 +980,7 @@ void CPlayers::RenderPlayer(
 	if(!OtherTeam && g_Config.m_TcShowOthersGhosts && !Local && g_Config.m_TcUnpredOthersInFreeze && Client()->m_IsLocalFrozen && !Spec)
 		Alpha = 1.0f;
 
-	if(ClientId >= 0 && GameClient()->m_FastPractice.Enabled() && !GameClient()->m_Snap.m_SpecInfo.m_Active && !GameClient()->m_FastPractice.IsPracticeParticipant(ClientId))
+	if(ClientId >= 0 && GameClient()->m_FastPractice.Enabled() && !GameClient()->m_Snap.m_SpecInfo.m_Active && !GameClient()->m_FastPractice.IsPracticeWorldPlayer(ClientId))
 		Alpha = std::min(Alpha, std::clamp(g_Config.m_AcFastPracticeGhostAlpha / 100.0f, 0.0f, 1.0f));
 
 	if(ClientId == -2) // ghost
@@ -1076,7 +1080,7 @@ void CPlayers::RenderPlayer(
 	bool Running = Player.m_VelX >= 5000 || Player.m_VelX <= -5000;
 	bool WantOtherDir = (Player.m_Direction == -1 && Vel.x > 0) || (Player.m_Direction == 1 && Vel.x < 0);
 	bool Inactive = ClientId >= 0 && (GameClient()->m_aClients[ClientId].m_Afk || GameClient()->m_aClients[ClientId].m_Paused);
-	if(Inactive && GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsPracticeParticipant(ClientId))
+	if(Inactive && GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsPracticeWorldPlayer(ClientId))
 		Inactive = false;
 
 	// evaluate animation
@@ -1369,20 +1373,23 @@ void CPlayers::RenderPlayer(
 		}
 	}
 
-	if(ClientId >= 0 && GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsPracticeParticipant(ClientId))
+	const bool IsPracticeParticipant = ClientId >= 0 && GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsPracticeParticipant(ClientId);
+	const bool IsPracticeWorldPlayer = ClientId >= 0 && GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsPracticeWorldPlayer(ClientId);
+	if(IsPracticeWorldPlayer)
 	{
 		const CGameClient::CClientData &CD = GameClient()->m_aClients[ClientId];
 		if(CD.m_Predicted.m_DeepFrozen)
 			Player.m_Emote = EMOTE_PAIN;
 		else if(CD.m_Predicted.m_FreezeEnd != 0 || CD.m_Predicted.m_LiveFrozen)
 			Player.m_Emote = EMOTE_PAIN;
-		else if(GameClient()->m_Snap.m_aCharacters[ClientId].m_Active)
+		else if(IsPracticeParticipant && GameClient()->m_Snap.m_aCharacters[ClientId].m_Active)
 			Player.m_Emote = GameClient()->m_Snap.m_aCharacters[ClientId].m_Cur.m_Emote;
+		else if(!IsPracticeParticipant)
+			Player.m_Emote = EMOTE_NORMAL;
 	}
-	const bool IsPracticeParticipant = ClientId >= 0 && GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsPracticeParticipant(ClientId);
 
 	// render the "shadow" tee
-	if(!IsPracticeParticipant && !RenderGhost && (g_Config.m_ClUnpredictedShadow == 3 || (Local && g_Config.m_ClUnpredictedShadow == 1) || (!Local && g_Config.m_ClUnpredictedShadow == 2)))
+	if(!IsPracticeWorldPlayer && !RenderGhost && (g_Config.m_ClUnpredictedShadow == 3 || (Local && g_Config.m_ClUnpredictedShadow == 1) || (!Local && g_Config.m_ClUnpredictedShadow == 2)))
 	{
 		vec2 ShadowPosition = Position;
 		if(ClientId >= 0)
@@ -1551,7 +1558,7 @@ void CPlayers::RenderPlayer(
 
 inline bool CPlayers::IsPlayerInfoAvailable(int ClientId) const
 {
-	if(GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsPracticeParticipant(ClientId) &&
+	if(GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsPracticeWorldPlayer(ClientId) &&
 		GameClient()->m_Snap.m_apPlayerInfos[ClientId] != nullptr)
 	{
 		return true;
@@ -1581,7 +1588,7 @@ void CPlayers::OnRender()
 
 		// predict freeze skin only for local players
 		bool Frozen = false;
-		const bool PracticeParticipant = GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsPracticeParticipant(i);
+		const bool PracticeParticipant = GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsPracticeWorldPlayer(i);
 		if(PracticeParticipant)
 		{
 			if(GameClient()->m_aClients[i].m_Predicted.m_LiveFrozen)
@@ -1690,7 +1697,7 @@ void CPlayers::OnRender()
 
 		const int ClientId = Client.ClientId();
 		float Alpha = (GameClient()->IsOtherTeam(ClientId) || ClientId < 0) ? g_Config.m_ClShowOthersAlpha / 100.f : 1.f;
-		if(ClientId >= 0 && GameClient()->m_FastPractice.Enabled() && !GameClient()->m_Snap.m_SpecInfo.m_Active && !GameClient()->m_FastPractice.IsPracticeParticipant(ClientId))
+		if(ClientId >= 0 && GameClient()->m_FastPractice.Enabled() && !GameClient()->m_Snap.m_SpecInfo.m_Active && !GameClient()->m_FastPractice.IsPracticeWorldPlayer(ClientId))
 		Alpha = std::min(Alpha, std::clamp(g_Config.m_AcFastPracticeGhostAlpha / 100.0f, 0.0f, 1.0f));
 
 	if(ClientId == -2) // ghost

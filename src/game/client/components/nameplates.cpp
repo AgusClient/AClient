@@ -958,7 +958,9 @@ void CNamePlates::RenderNamePlateGame(vec2 Position, const CNetObj_PlayerInfo *p
 	CNamePlateData Data;
 
 	const auto &ClientData = GameClient()->m_aClients[pPlayerInfo->m_ClientId];
-	const bool OtherTeam = GameClient()->IsOtherTeam(pPlayerInfo->m_ClientId);
+	bool OtherTeam = GameClient()->IsOtherTeam(pPlayerInfo->m_ClientId);
+	if(GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsCopiedWorldPlayer(pPlayerInfo->m_ClientId))
+		OtherTeam = false;
 
 	Data.m_InGame = true;
 
@@ -1001,7 +1003,7 @@ void CNamePlates::RenderNamePlateGame(vec2 Position, const CNetObj_PlayerInfo *p
 				Data.m_Color = GameClient()->GetDDTeamColor(Team, 0.75f);
 		}
 	}
-	if(GameClient()->m_FastPractice.Enabled() && !GameClient()->m_Snap.m_SpecInfo.m_Active && !GameClient()->m_FastPractice.IsPracticeParticipant(pPlayerInfo->m_ClientId))
+	if(GameClient()->m_FastPractice.Enabled() && !GameClient()->m_Snap.m_SpecInfo.m_Active && !GameClient()->m_FastPractice.IsPracticeWorldPlayer(pPlayerInfo->m_ClientId))
 		Alpha = std::min(Alpha, std::clamp(g_Config.m_AcFastPracticeGhostAlpha / 100.0f, 0.0f, 1.0f));
 	Data.m_Color.a = Alpha;
 
@@ -1044,6 +1046,12 @@ void CNamePlates::RenderNamePlateGame(vec2 Position, const CNetObj_PlayerInfo *p
 			Data.m_DirLeft = InputData.m_Direction == -1;
 			Data.m_DirJump = InputData.m_Jump == 1;
 			Data.m_DirRight = InputData.m_Direction == 1;
+		}
+		else if(GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsCopiedWorldPlayer(pPlayerInfo->m_ClientId))
+		{
+			Data.m_DirLeft = false;
+			Data.m_DirJump = false;
+			Data.m_DirRight = false;
 		}
 		else
 		{
@@ -1217,8 +1225,8 @@ void CNamePlates::OnRender()
 			if(!CullFog || AlwaysShow || FogRect.Inside(RenderPos))
 				RenderNamePlateGame(RenderPos, pInfo, 0.4f);
 		}
-		// Only render name plates for active characters
-		if(GameClient()->m_Snap.m_aCharacters[i].m_Active)
+		// Only render name plates for active characters (or copied Fast Practice characters)
+		if(GameClient()->m_Snap.m_aCharacters[i].m_Active || (GameClient()->m_FastPractice.Active() && GameClient()->m_FastPractice.IsPracticeWorldPlayer(i)))
 		{
 			// TClient
 			if(GameClient()->m_aClients[i].m_IsVolleyBall)

@@ -1502,6 +1502,8 @@ void CGameClient::OnStateChange(int NewState, int OldState)
 
 void CGameClient::OnShutdown()
 {
+	m_MenuMediaBackground.Shutdown();
+
 	for(auto &pComponent : m_vpAll)
 		pComponent->OnShutdown();
 
@@ -3059,7 +3061,7 @@ void CGameClient::OnPredict()
 	{
 		if(CCharacter *pChar = m_PredictedWorld.GetCharacterById(i))
 		{
-			if(PracticeActive && m_FastPractice.IsPracticeParticipant(i))
+			if(PracticeActive && m_FastPractice.IsPracticeWorldPlayer(i))
 				continue;
 			m_aClients[i].m_aPredPos[StartTick % 200] = pChar->Core()->m_Pos;
 			m_aClients[i].m_aPredVel[StartTick % 200] = pChar->Core()->m_Vel;
@@ -3190,7 +3192,7 @@ void CGameClient::OnPredict()
 		for(int i = 0; i < MAX_CLIENTS; i++)
 			if(CCharacter *pChar = m_PredictedWorld.GetCharacterById(i))
 			{
-				if(PracticeActive && m_FastPractice.IsPracticeParticipant(i))
+				if(PracticeActive && m_FastPractice.IsPracticeWorldPlayer(i))
 					continue;
 				m_aClients[i].m_aPredPos[Tick % 200] = pChar->Core()->m_Pos;
 				m_aClients[i].m_aPredVel[Tick % 200] = pChar->Core()->m_Vel;
@@ -4652,7 +4654,7 @@ void CGameClient::UpdatePrediction()
 			for(int i = 0; i < MAX_CLIENTS; i++)
 				if(CCharacter *pChar = m_GameWorld.GetCharacterById(i))
 				{
-					if(m_FastPractice.IsPracticeParticipant(i))
+					if(m_FastPractice.IsPracticeWorldPlayer(i))
 						continue;
 					m_aClients[i].m_aPredPos[Tick % 200] = pChar->Core()->m_Pos;
 					m_aClients[i].m_aPredVel[Tick % 200] = pChar->Core()->m_Vel;
@@ -4695,7 +4697,7 @@ void CGameClient::UpdatePrediction()
 	for(int i = 0; i < MAX_CLIENTS; i++)
 		if(CCharacter *pChar = m_GameWorld.GetCharacterById(i))
 		{
-			if(m_FastPractice.IsPracticeParticipant(i))
+			if(m_FastPractice.IsPracticeWorldPlayer(i))
 				continue;
 			m_aClients[i].m_aPredPos[CurGameTick % 200] = pChar->Core()->m_Pos;
 			m_aClients[i].m_aPredVel[CurGameTick % 200] = pChar->Core()->m_Vel;
@@ -4971,7 +4973,8 @@ void CGameClient::UpdateRenderedCharacters()
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
 		const bool IsPracticeParticipant = PracticeActive && m_FastPractice.IsPracticeParticipant(i);
-		if(!m_Snap.m_aCharacters[i].m_Active && !IsPracticeParticipant)
+		const bool IsPracticeWorldPlayer = PracticeActive && m_FastPractice.IsPracticeWorldPlayer(i);
+		if(!m_Snap.m_aCharacters[i].m_Active && !IsPracticeWorldPlayer)
 			continue;
 		if(m_Snap.m_aCharacters[i].m_Active)
 		{
@@ -4989,15 +4992,15 @@ void CGameClient::UpdateRenderedCharacters()
 				IntraTick);
 		}
 		vec2 Pos = UnpredPos;
-		CCharacter *pChar = IsPracticeParticipant ? m_FastPractice.PracticeWorld().GetCharacterById(i) : (CanPredictOthers ? m_PredictedWorld.GetCharacterById(i) : nullptr);
+		CCharacter *pChar = IsPracticeWorldPlayer ? m_FastPractice.PracticeWorld().GetCharacterById(i) : (CanPredictOthers ? m_PredictedWorld.GetCharacterById(i) : nullptr);
 
-		if(!RealWorldPredicting && !IsPracticeParticipant)
+		if(!RealWorldPredicting && !IsPracticeWorldPlayer)
 			m_aClients[i].m_ValidAntipingSmooth = false;
 
 		const bool IsDummy = PredictDummyActive && i == DummyClientId;
 		const bool AntiPingPlayer = AntiPingMode == 1 || (AntiPingMode >= 2 && (IsDummy || (pChar && pChar->IsInterfering())));
 
-		if(IsPracticeParticipant && pChar)
+		if(IsPracticeWorldPlayer && pChar)
 		{
 			CNetObj_Character FastPrev{};
 			CNetObj_Character FastCur{};
@@ -5013,7 +5016,7 @@ void CGameClient::UpdateRenderedCharacters()
 			}
 
 			m_aClients[i].m_IsPredicted = true;
-			m_aClients[i].m_IsPredictedLocal = true;
+			m_aClients[i].m_IsPredictedLocal = IsPracticeParticipant;
 
 			Pos = mix(
 				vec2(m_aClients[i].m_RenderPrev.m_X, m_aClients[i].m_RenderPrev.m_Y),
@@ -5023,14 +5026,25 @@ void CGameClient::UpdateRenderedCharacters()
 			if(HasFastInput)
 				Pos = GetFastInputPos(i);
 
-			if(pChar->m_NinjaJetpack && pChar->m_FreezeTime == 0)
+			if(IsPracticeParticipant)
 			{
-				m_aClients[i].m_RenderCur.m_AttackTick = pChar->GetAttackTick();
+				if(pChar->m_NinjaJetpack && pChar->m_FreezeTime == 0)
+				{
+					m_aClients[i].m_RenderCur.m_AttackTick = pChar->GetAttackTick();
+				}
+				else if(m_Snap.m_aCharacters[i].m_Cur.m_Weapon != WEAPON_NINJA)
+				{
+					m_aClients[i].m_RenderCur.m_AttackTick = pChar->GetAttackTick();
+					m_aClients[i].m_RenderCur.m_Weapon = m_aClients[i].m_Predicted.m_ActiveWeapon;
+				}
 			}
-			else if(m_Snap.m_aCharacters[i].m_Cur.m_Weapon != WEAPON_NINJA)
+			else
 			{
 				m_aClients[i].m_RenderCur.m_AttackTick = pChar->GetAttackTick();
-				m_aClients[i].m_RenderCur.m_Weapon = m_aClients[i].m_Predicted.m_ActiveWeapon;
+				if(pChar->m_FreezeTime > 0 || pChar->Core()->m_DeepFrozen)
+					m_aClients[i].m_RenderCur.m_Weapon = WEAPON_NINJA;
+				else
+					m_aClients[i].m_RenderCur.m_Weapon = m_aClients[i].m_Predicted.m_ActiveWeapon;
 			}
 		}
 		else if(CanPredictOthers && (i == m_Snap.m_LocalClientId || (AntiPingPlayer && !IsOtherTeam(i))) && pChar)
@@ -5248,7 +5262,7 @@ vec2 CGameClient::GetSmoothPos(int ClientId)
 	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
 		return vec2(0.0f, 0.0f);
 
-	const bool IsLocal = ClientId == m_Snap.m_LocalClientId || (PredictDummy() && ClientId == m_aLocalIds[!g_Config.m_ClDummy]) || (m_FastPractice.Enabled() && m_FastPractice.IsPracticeParticipant(ClientId));
+	const bool IsLocal = ClientId == m_Snap.m_LocalClientId || (PredictDummy() && ClientId == m_aLocalIds[!g_Config.m_ClDummy]) || (m_FastPractice.Enabled() && m_FastPractice.IsPracticeWorldPlayer(ClientId));
 	const bool AllowedOthers = !IsLocal && (!g_Config.m_AcFastInputOthersOnlyFrozen || IsPlayerFrozen(ClientId));
 	const float FastInputOffsetTicks = IsLocal ? AcInputs::EffectiveOffsetTicksMove(false) : (AllowedOthers ? AcInputs::EffectiveOffsetTicks(true) : 0.0f);
 	const int FastInputTicks = IsLocal ? AcInputs::PredictionTicks(FastInputOffsetTicks) : (AllowedOthers ? AcInputs::PredictionTicksOthers(FastInputOffsetTicks) : 0);
@@ -5294,7 +5308,7 @@ vec2 CGameClient::GetFastInputPos(int ClientId)
 
 	vec2 Pos = mix(m_aClients[ClientId].m_PrevPredicted.m_Pos, m_aClients[ClientId].m_Predicted.m_Pos, PredIntraTick);
 
-	const bool IsLocalForFastInput = ClientId == m_Snap.m_LocalClientId || (PredictDummy() && ClientId == m_aLocalIds[!g_Config.m_ClDummy]) || (m_FastPractice.Enabled() && m_FastPractice.IsPracticeParticipant(ClientId));
+	const bool IsLocalForFastInput = ClientId == m_Snap.m_LocalClientId || (PredictDummy() && ClientId == m_aLocalIds[!g_Config.m_ClDummy]) || (m_FastPractice.Enabled() && m_FastPractice.IsPracticeWorldPlayer(ClientId));
 	const bool AllowedOthers = !IsLocalForFastInput && (!g_Config.m_AcFastInputOthersOnlyFrozen || IsPlayerFrozen(ClientId));
 	const float FastInputOffsetTicks = IsLocalForFastInput ? AcInputs::EffectiveOffsetTicksMove(false) : (AllowedOthers ? AcInputs::EffectiveOffsetTicks(true) : 0.0f);
 	const int FastInputTicks = IsLocalForFastInput ? AcInputs::PredictionTicks(FastInputOffsetTicks) : (AllowedOthers ? AcInputs::PredictionTicksOthers(FastInputOffsetTicks) : 0);
@@ -5415,7 +5429,7 @@ bool CGameClient::GetFastInputHookPos(int ClientId, vec2 &OutHookPos, bool &OutH
 	if(ClientId < 0 || ClientId >= MAX_CLIENTS || !m_aClients[ClientId].m_IsPredicted)
 		return false;
 
-	const bool IsPracticePart = m_FastPractice.Active() && m_FastPractice.IsPracticeParticipant(ClientId);
+	const bool IsPracticePart = m_FastPractice.Active() && m_FastPractice.IsPracticeWorldPlayer(ClientId);
 	const bool IsLocalForFastInput = ClientId == m_Snap.m_LocalClientId || (PredictDummy() && ClientId == m_aLocalIds[!g_Config.m_ClDummy]) || IsPracticePart;
 	if(!IsPracticePart && g_Config.m_TcRemoveAnti && (IsLocalForFastInput || m_pClient->m_IsLocalFrozen))
 		return false;
@@ -5578,7 +5592,7 @@ vec2 CGameClient::GetFreezePos(int ClientId)
 	m_SmoothTick = SmoothTick;
 	m_SmoothIntraTick = SmoothIntra;
 
-	const bool IsLocalForFastInput = ClientId == m_Snap.m_LocalClientId || (PredictDummy() && ClientId == m_aLocalIds[!g_Config.m_ClDummy]) || (m_FastPractice.Enabled() && m_FastPractice.IsPracticeParticipant(ClientId));
+	const bool IsLocalForFastInput = ClientId == m_Snap.m_LocalClientId || (PredictDummy() && ClientId == m_aLocalIds[!g_Config.m_ClDummy]) || (m_FastPractice.Enabled() && m_FastPractice.IsPracticeWorldPlayer(ClientId));
 	const bool AllowedOthers = !IsLocalForFastInput && (!g_Config.m_AcFastInputOthersOnlyFrozen || IsPlayerFrozen(ClientId));
 	const float FastInputOffsetTicks = IsLocalForFastInput ? AcInputs::EffectiveOffsetTicksMove(false) : (AllowedOthers ? AcInputs::EffectiveOffsetTicks(true) : 0.0f);
 	const int FastInputTicks = IsLocalForFastInput ? AcInputs::PredictionTicks(FastInputOffsetTicks) : (AllowedOthers ? AcInputs::PredictionTicksOthers(FastInputOffsetTicks) : 0);

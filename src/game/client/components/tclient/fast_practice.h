@@ -52,8 +52,25 @@ public:
 	bool UsingMapDoors() const { return m_MapEntitiesReady; }
 	void RenderMapDoors();
 	void InvalidateBufferedInputState();
-	bool IsPracticeParticipant(int ClientId) const;
-	bool ShouldShowPracticeFrozenSkin(int ClientId) const;
+	bool IsPracticeParticipant(int ClientId) const
+	{
+		return m_Enabled && ClientId >= 0 && ClientId < MAX_CLIENTS &&
+		       (ClientId == m_EnableLocalClientId || (m_EnableDummyClientId >= 0 && ClientId == m_EnableDummyClientId));
+	}
+	bool CopyWorldActive() const { return m_Enabled && m_CopyWorldActive; }
+	bool IsCopiedWorldPlayer(int ClientId) const
+	{
+		return m_Enabled && m_CopyWorldActive && ClientId >= 0 && ClientId < MAX_CLIENTS && m_aCopiedWorldPlayer[ClientId];
+	}
+	bool IsPracticeWorldPlayer(int ClientId) const
+	{
+		return IsPracticeParticipant(ClientId) || IsCopiedWorldPlayer(ClientId);
+	}
+	void RefreshCopiedWorld();
+	bool ShouldShowPracticeFrozenSkin(int ClientId) const
+	{
+		return IsPracticeWorldPlayer(ClientId) && m_aFreezeSkinTicks[ClientId] >= FREEZE_SKIN_DEBOUNCE_TICKS;
+	}
 	int ControlledPracticeId() const;
 	int PartnerPracticeId() const;
 	int CurrentPracticeDummyId() const;
@@ -167,6 +184,17 @@ private:
 		bool m_RaceStarted = false;
 		int m_RaceStartDelta = 0;
 		bool m_RaceFinished = false;
+		int m_Team = TEAM_FLOCK;
+		int m_GameTeam = 0;
+		int m_TargetX = 1;
+		int m_TargetY = 0;
+	};
+
+	struct SCopiedWorldAnchor
+	{
+		bool m_Valid = false;
+		SAnchorData m_Anchor;
+		SPracticeSavedChar m_Saved;
 	};
 
 	struct SPracticeSaveSlot
@@ -176,6 +204,7 @@ private:
 		int m_SavedTick = 0;
 		SPracticeSavedChar m_Main;
 		SPracticeSavedChar m_Dummy;
+		std::vector<SPracticeSavedChar> m_vCopiedChars;
 		std::vector<SSwitchers> m_vSwitchers;
 	};
 
@@ -206,8 +235,16 @@ private:
 	bool m_Ready = false;
 	bool m_NeedsRebuild = false;
 	bool m_RequireDummy = false;
+	bool m_CopyWorldActive = false;
+	bool m_HasCopiedWorldSnapshot = false;
 	int m_EnableLocalClientId = -1;
 	int m_EnableDummyClientId = -1;
+	int m_EnableLocalTeam = TEAM_FLOCK;
+	int m_EnableDummyTeam = TEAM_FLOCK;
+	std::array<bool, MAX_CLIENTS> m_aCopiedWorldPlayer{};
+	std::array<int, MAX_CLIENTS> m_aCopiedWorldIds{};
+	int m_NumCopiedWorldPlayers = 0;
+	std::array<SCopiedWorldAnchor, MAX_CLIENTS> m_aCopiedWorldAnchors{};
 	bool m_HasDummyAnchor = false;
 	bool m_SuppressFireOnNextPredictTick = false;
 	int m_InputSuppressTicks = 0;
@@ -272,6 +309,8 @@ private:
 	static constexpr int FREEZE_SKIN_DEBOUNCE_TICKS = 3;
 
 	static void ConFastPracticeToggle(IConsole::IResult *pResult, void *pUserData);
+	static void ConFastPracticeCopyWorldToggle(IConsole::IResult *pResult, void *pUserData);
+	static void ConFastPracticeCopyWorldRefresh(IConsole::IResult *pResult, void *pUserData);
 
 	void ResetPracticeState();
 	void ClearMapEntities();
@@ -295,6 +334,17 @@ private:
 	void ApplySpecPracticeView(int ControlledId);
 	void RestoreSpecPracticeView();
 	void DropPracticeDummy();
+	void CaptureCopiedWorldSnapshot();
+	void SpawnCopiedWorldFromAnchors(CGameWorld &World, int TargetTick);
+	bool SpawnSingleCopiedPlayer(CGameWorld &World, const SCopiedWorldAnchor &Entry, int TargetTick) const;
+	void SetCopiedNeutralInput(CCharacter *pChar, int TargetX, int TargetY) const;
+	void RespawnCopiedPlayerToAnchor(int ClientId, int Tick);
+	void DropCopiedWorldPlayer(int ClientId);
+	void RestoreClientFromServerSnapshot(int ClientId) const;
+	void ClearCopiedWorld(bool RestoreFromServer);
+	void ApplyCopyWorldToggle(bool Enable, bool EchoStatus);
+	void SeedPredictionHistoryForClient(int ClientId);
+	void CaptureSavedCharFromWorld(const CGameWorld &World, int ClientId, int SaveTick, SPracticeSavedChar &Out) const;
 	bool ResolvePracticeRoles(int &LocalClientId, int &DummyClientId) const;
 	int CurrentLocalPracticeId() const;
 	int ConnectionForClientId(int ClientId) const;

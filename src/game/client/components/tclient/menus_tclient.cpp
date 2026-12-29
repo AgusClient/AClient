@@ -8325,6 +8325,7 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 
 	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_AcFastPracticeShowText, TCLocalize("Show practice mode text (/tc /invincible)"), &g_Config.m_AcFastPracticeShowText, &Column, LineSize);
 	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_AcFastPracticeSpecOriginal, TCLocalize("Put original in spec on practice start (/spec)"), &g_Config.m_AcFastPracticeSpecOriginal, &Column, LineSize);
+	DoCheckboxWithHelp(&g_Config.m_AcFastPracticeCopyWorld, TCLocalize("Copy World (move & rescue other players)"), TCLocalize("Copies active players in your team into Fast Practice so you can hook, hammer, unfreeze and practice saving them. Press kill to reset everyone back to the copied moment."), &g_Config.m_AcFastPracticeCopyWorld, &Column, LineSize);
 	DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_AcFastPracticeFastInputOverride, TCLocalize("Override Fast Input in Practice"), &g_Config.m_AcFastPracticeFastInputOverride, &Column, LineSize);
 	if(g_Config.m_AcFastPracticeFastInputOverride)
 	{
@@ -8338,7 +8339,7 @@ void CMenus::RenderSettingsAClientSettings(CUIRect MainView)
 	Column.HSplitTop(MarginSmall, nullptr, &Column);
 	Column.HSplitTop(16.0f, &Label, &Column);
 	TextRender()->TextColor(0.55f, 0.9f, 1.0f, 1.0f);
-	Ui()->DoLabel(&Label, TCLocalize("Practice commands: /tp  /tc  /invincible  /weapons  /save  /load  /fastinput"), 11.5f, TEXTALIGN_ML);
+	Ui()->DoLabel(&Label, TCLocalize("Practice commands: /tp  /tc  /invincible  /weapons  /save  /load  /copyworld  /fastinput"), 11.5f, TEXTALIGN_ML);
 	TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 
 	if(Client()->State() == IClient::STATE_ONLINE)
